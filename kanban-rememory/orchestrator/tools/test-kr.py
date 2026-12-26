@@ -37,7 +37,7 @@ class KrTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.settings = {"name": "Fixture", "modules": ["a", "b", "misc"],
-                         "workflow": WORKFLOW, "version": "0.0.0", "directory": "project"}
+                         "workflow": dict(WORKFLOW, wip_limit=1), "version": "0.0.0", "directory": "project"}
         self.root = self.repository("repo")
         self.install(self.root, self.settings)
         self.git(self.base, "init", "-q", "--bare", "origin.git")

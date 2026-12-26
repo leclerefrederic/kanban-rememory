@@ -17,7 +17,7 @@
       "development"
     ],
     "completed": "completion",
-    "wip_limit": 1,
+    "wip_limit": 10,
     "timezone": "Europe/Paris",
     "transitions": {
       "backlog": [
