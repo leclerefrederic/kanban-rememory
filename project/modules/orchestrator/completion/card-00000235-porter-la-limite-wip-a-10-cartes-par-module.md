@@ -28,3 +28,7 @@ Le tableau affiche une capacité de 10 pour les trois modules. Avec le workflow 
 ## History
 
 - 2026-12-26T09:30:50+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-26T09:32:04+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-26T09:32:04+01:00 — Merge approved for the verified candidate `a132b280bdfaf2f60eef9fb0678db671c3a915ff`: “Ok G, je valide le commit a132b28. Tu peux publier la v0.3.1 avec notification Slack.”.
