@@ -29,3 +29,7 @@ Les essais dans des dépôts temporaires couvrent la publication commune de deux
 ## History
 
 - 2026-12-26T08:46:59+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-26T08:57:46+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-26T08:57:46+01:00 — Merge approved for the verified candidate `e86e4a88411f26adea82dde01ff2a083e7bfe085`: “Ok G, je valide. Fusionne sur main et publie la v0.3.0 avec notification Slack.”.
