@@ -7,30 +7,17 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from uuid import uuid4
 
+from . import worktrees
 from .board import add_history, find_card, local, move
-from .project import bump, journal_path, modules_path, settings_path, common_directory, git, load_project
+from .project import bump, settings_path, common_directory, git, load_project
+from .worktrees import records, require_clean, is_ancestor
 from .report import report
 from .validation import validate
 
 
-def records(root):
-    return (f"{modules_path(root).as_posix()}/", f"{journal_path(root).as_posix()}/")
-
-
 NO_ACTION = {"en": "No action required.", "fr": "Aucune action requise."}
-
-
-def is_ancestor(root, ancestor, revision):
-    result = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, revision], cwd=root)
-    if result.returncode not in (0, 1):
-        result.check_returncode()
-    return result.returncode == 0
-
-
-def require_clean(root):
-    if git(root, "status", "--porcelain", "--untracked-files=normal"):
-        raise ValueError("Commit or remove the local changes first: only a committed revision counts.")
 
 
 def origin_main(root):
@@ -82,7 +69,7 @@ class Phase:
         state = self.state()
         if state is None:
             raise ValueError("No active phase: run start CARD-ID on a dedicated branch.")
-        if state["branch"] != self.branch():
+        if state["branch"] != self.branch() or state.get("owner", str(self.root)) != str(self.root):
             raise ValueError(f"The active phase runs on {state['branch']}: switch to it to change the records.")
         return state
 
@@ -91,10 +78,13 @@ class Phase:
         state = self.state()
         if state is None:
             return None
-        if state["branch"] != self.branch():
+        if state["branch"] != self.branch() or state.get("owner", str(self.root)) != str(self.root):
             return f"switch to {state['branch']}"
         if git(self.root, "status", "--porcelain", "--untracked-files=normal"):
             return "commit the changes"
+        waiting = list(worktrees.pending(self.project, state))
+        if waiting:
+            return "integrate or cancel " + ", ".join(waiting)
         return ("ask for approval, then publish" if state["verified"] == git(self.root, "rev-parse", "HEAD")
                 else "run check")
 
@@ -109,6 +99,9 @@ class Phase:
             raise ValueError(f"Begin a Card with: start {task_id}.")
         self.guard_write()
         state = self.state()
+        entry = state and state.get("worktrees", {}).get(task_id)
+        if entry and (entry.get("integrated") or destination == self.project.workflow["completed"]):
+            raise ValueError("Only publish completes an integrated Card.")
         if (stage in active or destination in active) and (state is None or task_id not in state["cards"]):
             raise ValueError(f"{task_id} is not in the active phase.")
 
@@ -146,14 +139,34 @@ class Phase:
             raise
         return 0
 
-    def check(self, commands):
-        """Validate, then run each command, on the clean phase branch; record the verified revision."""
+    def target(self):
+        state = self.state()
+        if state and self.branch() != state["branch"]:
+            for card, entry in state.get("worktrees", {}).items():
+                if entry["path"] == str(self.root) and entry["branch"] == self.branch():
+                    project = load_project(Path(state["owner"]))
+                    if card not in list(worktrees.pending(project, state)):
+                        raise ValueError(f"{card} is no longer pending.")
+                    return state, entry
         state = self.here()
-        state["verified"] = None
-        self.save(state)
-        require_clean(self.root)
-        head = git(self.root, "rev-parse", "HEAD")
-        if not is_ancestor(self.root, origin_main(self.root), head):
+        waiting = list(worktrees.pending(self.project, state))
+        if waiting:
+            raise ValueError("Integrate or cancel " + ", ".join(waiting))
+        return state, state
+
+    def check(self, commands):
+        """Keep tests outside the lock. Re-read shared state before recording the result."""
+        with worktrees.locked(self.file):
+            state, target = self.target()
+            token = target["check_id"] = uuid4().hex
+            target["verified"] = None
+            self.save(state)
+            require_clean(self.root)
+            head = git(self.root, "rev-parse", "HEAD")
+            branch = self.branch()
+            if target is not state:
+                worktrees.check_scope(self.project, state, target, head)
+        if target is state and not is_ancestor(self.root, origin_main(self.root), head):
             raise ValueError("Merge origin/main into the phase branch, then check again.")
         if validate(self.project):
             return 1
@@ -164,11 +177,15 @@ class Phase:
             code = subprocess.call(command, cwd=self.root)
             if code:
                 return code
-        require_clean(self.root)
-        if git(self.root, "rev-parse", "HEAD") != head:
-            raise ValueError("HEAD changed during the check.")
-        state["verified"] = head
-        self.save(state)
+        with worktrees.locked(self.file):
+            state, target = self.target()
+            require_clean(self.root)
+            if self.branch() != branch or git(self.root, "rev-parse", "HEAD") != head:
+                raise ValueError("HEAD changed during the check.")
+            if target.pop("check_id", None) != token:
+                raise ValueError("A newer check superseded this one.")
+            target["verified"] = head
+            self.save(state)
         print(f"Verified revision: {head}")
         return 0
 
@@ -220,6 +237,9 @@ class Phase:
             raise ValueError("The delivery alert needs --summary: it is the text of the alert.")
         state = self.here()
         require_clean(self.root)
+        waiting = list(worktrees.pending(self.project, state))
+        if waiting:
+            raise ValueError("Integrate or cancel " + ", ".join(waiting))
         head, verified = git(self.root, "rev-parse", "HEAD"), state["verified"]
         if not verified or not is_ancestor(self.root, verified, head):
             raise ValueError(f"HEAD {head} is not verified: run check, then ask for approval of that revision.")

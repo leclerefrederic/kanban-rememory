@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-from kanban import board
+from kanban import board, worktrees
 from kanban.phase import Phase
 from kanban.project import git, load_project
 from kanban.validation import validate
@@ -58,7 +58,9 @@ def main(argv=None, root=ROOT):
     where.add_argument("--main", action="store_true", help="first Card: deliver directly on main")
     where.add_argument("--release", action="store_true", help="first Card: deliver on a release branch, tagged when published")
     start.add_argument("--bump", choices=("patch", "minor", "major"), help="version step: patch on main, minor in a release")
-    sub.add_parser("check", help="validate, then run each command given after --, on the clean phase branch")
+    sub.add_parser("worktree", help="assign a release Card to a local checkout").add_argument("card", type=card)
+    sub.add_parser("integrate", help="merge a verified Card into the release").add_argument("card", type=card)
+    sub.add_parser("check", help="verify this Card or phase, running each command given after --")
     publish = sub.add_parser("publish", help="after approval: close the Cards, commit, push to origin/main, end the phase")
     publish.add_argument("--summary", help="one line for the journal and the delivery alert")
     publish.add_argument("--approval", help="the user's approval, quoted")
@@ -71,9 +73,13 @@ def main(argv=None, root=ROOT):
         project = load_project(root)
         phase = Phase(project)
         if args.command == "show":
+            state = phase.state()
+            if state and state.get("worktrees"):
+                project = worktrees.describe(state)
+                phase = Phase(project)
             if args.module:
                 project.board(args.module)
-            return board.show(project, args.module, phase.state(), phase.next_action())
+            return board.show(project, args.module, state, phase.next_action())
         if args.command == "versions":
             print(f"Current version: {project.version}")
             print(git(root, "for-each-ref", "--sort=-version:refname", "--format=%(refname:short) | %(creatordate:short) | "
@@ -81,21 +87,26 @@ def main(argv=None, root=ROOT):
             return 0
         if args.command == "validate":
             return validate(project)
-        if args.command == "path":
-            print(board.find_card(project, args.card)[2].relative_to(root))
-        elif args.command == "new":
-            phase.guard_write()
-            board.new(project, args.title, args.module, sys.stdin.read() if args.body else None)
-        elif args.command == "move":
-            board.move(project, args.card, args.stage, phase.guard_move)
-        elif args.command == "start":
-            return phase.start(args.card, "main" if args.main else "release" if args.release else None,
-                               args.bump or ("patch" if args.main else "minor"))
-        elif args.command == "check":
+        if args.command == "check":
             return phase.check(commands)
-        else:
-            return phase.publish(args.summary, args.approval, args.notify, args.language)
-        return 0
+        with worktrees.locked(phase.file):
+            if args.command == "worktree":
+                return worktrees.create(phase, args.card)
+            if args.command == "integrate":
+                return worktrees.integrate(phase, args.card)
+            if args.command == "path":
+                print(board.find_card(project, args.card)[2].relative_to(root))
+            elif args.command == "new":
+                phase.guard_write()
+                board.new(project, args.title, args.module, sys.stdin.read() if args.body else None)
+            elif args.command == "move":
+                board.move(project, args.card, args.stage, phase.guard_move)
+            elif args.command == "start":
+                return phase.start(args.card, "main" if args.main else "release" if args.release else None,
+                                   args.bump or ("patch" if args.main else "minor"))
+            else:
+                return phase.publish(args.summary, args.approval, args.notify, args.language)
+            return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 

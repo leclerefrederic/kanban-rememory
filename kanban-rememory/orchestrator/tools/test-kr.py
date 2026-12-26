@@ -88,6 +88,95 @@ class KrTests(unittest.TestCase):
     def card(self, root, task_id):
         return root / self.kr(root, "path", task_id).strip()
 
+    def parallel(self, limit=2):
+        root = self.root
+        self.settings["workflow"] = dict(WORKFLOW, wip_limit=limit)
+        (root / "kanban-rememory.json").write_text(json.dumps(self.settings))
+        for title in ("First", "Second"):
+            self.kr(root, "new", title)
+        self.git(root, "switch", "-qc", "codex/phase-001")
+        self.kr(root, "start", "CARD-00000001", "--release")
+        self.commit(root, "Open release")
+        self.kr(root, "worktree", "CARD-00000001")
+        return self.base / "repo-card-001", self.base / "repo-card-002"
+
+    def test_parallel_release(self):
+        root = self.root
+        first, second = "CARD-00000001", "CARD-00000002"
+        a, b = self.parallel()
+        self.kr(root, "worktree", second)
+        self.assertIn("Integrate or cancel", self.kr(root, "check", expected=1))
+        self.assertIn("Integrate or cancel", self.kr(root, "publish", expected=1))
+        self.kr(a, "move", second, "cancellation", expected=1)
+        self.kr(a, "new", "Wrong checkout", expected=1)
+        self.kr(a, "integrate", second, expected=1)
+        for path in (a, b):
+            (path / path.name).write_text("feature")
+            self.commit(path, "Implement")
+        # A second agent checks while the first is running its commands.
+        self.kr(a, "check", "--", sys.executable, str(b / "kanban-rememory/orchestrator/tools/kr.py"), "check")
+        self.assertEqual(self.kr(root, "show").count("| verified "), 2)
+        (a / "extra").touch()
+        self.commit(a, "Adjust")
+        self.assertIn("Run check", self.kr(root, "integrate", first, expected=1))
+        self.kr(a, "check")
+        self.kr(a, "check", "--", sys.executable, "-c", "exit(1)", expected=1)
+        self.kr(root, "integrate", first, expected=1)
+        self.kr(a, "check")
+        self.kr(root, "integrate", first)
+        self.kr(root, "move", first, "cancellation", expected=1)
+        self.kr(root, "integrate", second)
+        self.kr(root, "publish", "--summary", "Both", "--approval", "Yes", expected=1)
+        self.kr(root, "check")
+        self.kr(root, "publish", "--summary", "Both", "--approval", "Yes")
+        self.assertEqual(self.git(root, "rev-parse", "origin/main"), self.git(root, "rev-parse", "v0.1.0"))
+        for path in (a, b):
+            self.assertTrue((root / path.name).exists())
+        self.assertIn("completion: 2", self.kr(root, "show"))
+
+    def test_worktree_requires_release(self):
+        self.kr(self.root, "new", "Direct")
+        self.kr(self.root, "start", "CARD-00000001", "--main")
+        self.commit(self.root, "Start")
+        self.assertIn("require a release", self.kr(self.root, "worktree", "CARD-00000001", expected=1))
+
+    def test_parallel_limits_and_cancellation(self):
+        root = self.root
+        a, b = self.parallel(1)
+        self.assertIn("WIP limit", self.kr(root, "worktree", "CARD-00000002", expected=1))
+        self.assertFalse(b.exists())
+        (a / "project/rememory/extra.md").touch()
+        self.commit(a, "Wrong scope")
+        self.assertIn("Only the release", self.kr(a, "check", expected=1))
+        self.kr(root, "move", "CARD-00000001", "cancellation")
+        self.commit(root, "Cancel")
+        self.kr(a, "check", expected=1)
+        self.kr(root, "check")
+
+    def test_parallel_conflict(self):
+        root = self.root
+        a, b = self.parallel()
+        self.kr(root, "worktree", "CARD-00000002")
+        for path in (a, b):
+            (path / "shared").write_text(path.name)
+            self.commit(path, "Edit")
+            self.kr(path, "check")
+        self.kr(root, "integrate", "CARD-00000001")
+        before = self.git(root, "rev-parse", "HEAD")
+        self.assertIn("Merge failed", self.kr(root, "integrate", "CARD-00000002", expected=1))
+        self.assertEqual(before, self.git(root, "rev-parse", "HEAD"))
+        self.assertEqual("", self.git(root, "status", "--porcelain"))
+        # Resolve against the integrated tree, then verify the new revision.
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git(b, "rebase", before)
+        (b / "shared").write_text("both")
+        self.git(b, "add", "shared")
+        self.git(b, "-c", "core.editor=true", "rebase", "--continue")
+        self.kr(root, "integrate", "CARD-00000002", expected=1)
+        self.kr(b, "check")
+        self.kr(root, "integrate", "CARD-00000002")
+        self.assertEqual("both", (root / "shared").read_text())
+
     def test_new_allocates_project_wide_ids_once(self):
         self.kr(self.root, "new", "First", "--module", "a")
         first = self.board("a") / "backlog/card-00000001-first.md"

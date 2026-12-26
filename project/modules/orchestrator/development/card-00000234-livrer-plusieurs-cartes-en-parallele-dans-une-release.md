@@ -24,6 +24,8 @@ F demande l’implémentation dans une release 0.3.0. Mode facultatif, worktrees
 
 ## Execution and evidence
 
+Les essais dans des dépôts temporaires couvrent la publication commune de deux cartes, le refus d’une révision modifiée, la limite WIP, l’annulation et la résolution d’un conflit suivie d’une nouvelle vérification. Aucun workflow GitHub Actions dans ce dépôt. Aucun déploiement externe effectué.
+
 ## History
 
 - 2026-12-26T08:46:59+01:00 — Stage moved from `backlog` to `development`.
