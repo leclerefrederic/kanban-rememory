@@ -30,3 +30,7 @@ Le champ facultatif kit désigne la version installée dans un dépôt utilisate
 - F choisit de travailler directement sur main.
 
 - 2026-12-26T09:33:43+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-26T09:34:18+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-26T09:34:18+01:00 — Merge approved for the verified candidate `5403d874db977a18515bedfbcb3c3c76c70dfbe9`: “Ok G, je valide le commit 5403d87. Tu peux publier la v0.3.2 avec notification Slack.”.
