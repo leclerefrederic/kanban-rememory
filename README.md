@@ -26,7 +26,7 @@ The goal: **spend your attention on the product, instead of reconstructing its h
 
 You describe the outcome and the constraints. The agent, acting as the **Orchestrator**, records the agreement, does the authorized work and checks the result.
 
-You decide what counts as done and when it can publish. You can approve the checked revision when it's ready, or authorize publication in your original request. Work can happen directly on `main` or on a release branch.
+You decide what counts as done and when it can publish. You can approve the checked revision when it's ready, or authorize publication in your original request. Work can happen directly on `main` or on a release branch. In a release, independent Cards can run in [parallel worktrees](kanban-rememory/orchestrator/workflow.md#optional-parallel-release) with one final approval.
 
 If the agent thinks your contact form needs a settings screen, it asks. World domination can wait in the backlog.
 
@@ -74,7 +74,7 @@ The installer checks these prerequisites. It does not create the repository, bra
 Download these files from this repository and put them **at the root of the repo you want to equip**:
 
 - [**INSTALL.md**](dist/INSTALL.md) — the procedure your agent follows. Save the file contents as `INSTALL.md`.
-- [**kanban-rememory-kit-0.2.0.zip**](dist/kanban-rememory-kit-0.2.0.zip) — the installation kit.
+- [**kanban-rememory-kit-0.3.0.zip**](dist/kanban-rememory-kit-0.3.0.zip) — the installation kit.
 
 Your target repository should look like this:
 
@@ -82,7 +82,7 @@ Your target repository should look like this:
 your-repo/
 ├── .git/
 ├── INSTALL.md
-├── kanban-rememory-kit-0.2.0.zip
+├── kanban-rememory-kit-0.3.0.zip
 └── … your existing project files
 ```
 
