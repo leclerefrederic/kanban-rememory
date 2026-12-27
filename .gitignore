@@ -12,3 +12,5 @@ Obsidian/
 # Python caches
 __pycache__/
 
+
+/.worktrees/

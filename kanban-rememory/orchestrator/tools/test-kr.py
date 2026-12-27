@@ -98,7 +98,7 @@ class KrTests(unittest.TestCase):
         self.kr(root, "start", "CARD-00000001", "--release")
         self.commit(root, "Open release")
         self.kr(root, "worktree", "CARD-00000001")
-        return self.base / "repo-card-001", self.base / "repo-card-002"
+        return root / ".worktrees/card-001", root / ".worktrees/card-002"
 
     def test_parallel_release(self):
         root = self.root
@@ -128,7 +128,12 @@ class KrTests(unittest.TestCase):
         self.kr(root, "integrate", second)
         self.kr(root, "publish", "--summary", "Both", "--approval", "Yes", expected=1)
         self.kr(root, "check")
+        (a / "__pycache__").mkdir(exist_ok=True)
+        (a / "__pycache__/cached.pyc").touch()
+        (b / "unfinished").touch()
         self.kr(root, "publish", "--summary", "Both", "--approval", "Yes")
+        self.assertFalse(a.exists())
+        self.assertTrue((b / "unfinished").exists())
         self.assertEqual(self.git(root, "rev-parse", "origin/main"), self.git(root, "rev-parse", "v0.1.0"))
         for path in (a, b):
             self.assertTrue((root / path.name).exists())

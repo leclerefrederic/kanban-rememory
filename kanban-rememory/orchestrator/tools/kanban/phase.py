@@ -284,6 +284,7 @@ class Phase:
                 raise ValueError("Could not confirm the publication on origin/main.")
         git(self.root, "tag", "--force", tag, head)
         git(self.root, "push", "--quiet", "origin", f"refs/tags/{tag}")
+        worktrees.remove_completed(self.root, state)
         self.file.unlink()
         if state["branch"] != "main":
             git(self.root, "switch", "--quiet", "main")

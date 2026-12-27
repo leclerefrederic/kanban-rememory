@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from .board import find_card
-from .project import git, load_project, settings_path, modules_path, journal_path
+from .project import common_directory, git, load_project, settings_path, modules_path, journal_path
 
 
 def records(root):
@@ -48,6 +48,24 @@ def checkout(entry):
     return root
 
 
+def remove_completed(root, state):
+    for card, entry in state.get("worktrees", {}).items():
+        if not entry.get("integrated"):
+            continue
+        try:
+            path = checkout(entry)
+            if git(path, "rev-parse", "HEAD") != entry["integrated"]:
+                raise ValueError("the revision changed after integration")
+            require_clean(path)
+            # Git also removes ignored files. Keep local data outside generated directories.
+            if git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--",
+                   ":!node_modules/", ":!dist/", ":(exclude,glob)**/__pycache__/**"):
+                raise ValueError("ignored local files remain")
+            git(root, "worktree", "remove", str(path))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f"Could not remove {card} in {entry['path']}: {error}")
+
+
 def describe(state):
     project = load_project(Path(state["owner"]))
     for card, entry in state["worktrees"].items():
@@ -79,7 +97,9 @@ def create(phase, card):
     number = card.split("-")[1].lstrip("0").zfill(3)
     branch = state["branch"].rpartition("/")[0]
     branch = (branch + "/" if branch else "") + "card-" + number
-    path = root.with_name(f"{root.name}-card-{number}")
+    path = root / ".worktrees" / f"card-{number}"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError(f"Refusing a symlink in {path}.")
     if path.exists() or git(root, "branch", "--list", branch):
         raise ValueError(f"Path {path} or branch {branch} already exists.")
     require_clean(root)
@@ -92,6 +112,13 @@ def create(phase, card):
     if find_card(phase.project, card)[1] not in phase.project.workflow["active"]:
         raise ValueError(f"{card} must be active.")
     require_clean(root)
+    # Installed kits also run in projects without a tracked ignore rule.
+    if subprocess.run(["git", "check-ignore", "-q", ".worktrees/"], cwd=root).returncode == 1:
+        exclude = common_directory(root) / "info/exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as stream:
+            stream.write("\n/.worktrees/\n")
+    git(root, "check-ignore", "-q", ".worktrees/")
     base = git(root, "rev-parse", "HEAD")
     state["owner"] = str(root)
     state.setdefault("worktrees", {})[card] = dict(branch=branch, path=str(path), base=base, verified=None)
