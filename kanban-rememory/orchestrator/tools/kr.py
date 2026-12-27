@@ -60,7 +60,8 @@ def main(argv=None, root=ROOT):
     start.add_argument("--bump", choices=("patch", "minor", "major"), help="version step: patch on main, minor in a release")
     sub.add_parser("worktree", help="assign a release Card to a local checkout").add_argument("card", type=card)
     sub.add_parser("integrate", help="merge a verified Card into the release").add_argument("card", type=card)
-    sub.add_parser("check", help="verify this Card or phase, running each command given after --")
+    check = sub.add_parser("check", help="verify this Card or phase, running each command given after --")
+    check.add_argument("card", nargs="?", type=card, help="from the release, check this Card in its worktree")
     publish = sub.add_parser("publish", help="after approval: close the Cards, commit, push to origin/main, end the phase")
     publish.add_argument("--summary", help="one line for the journal and the delivery alert")
     publish.add_argument("--approval", help="the user's approval, quoted")
@@ -88,6 +89,14 @@ def main(argv=None, root=ROOT):
         if args.command == "validate":
             return validate(project)
         if args.command == "check":
+            if args.card:
+                entry = phase.here().get("worktrees", {}).get(args.card)
+                if not entry or entry.get("integrated"):
+                    raise ValueError(f"No pending worktree for {args.card}.")
+                local = Phase(load_project(worktrees.checkout(entry)))
+                if local.common != phase.common:
+                    raise ValueError(f"Restore the worktree for {args.card} in this repository.")
+                phase = local
             return phase.check(commands)
         with worktrees.locked(phase.file):
             if args.command == "worktree":

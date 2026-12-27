@@ -134,6 +134,23 @@ class KrTests(unittest.TestCase):
             self.assertTrue((root / path.name).exists())
         self.assertIn("completion: 2", self.kr(root, "show"))
 
+    def test_check_card_from_release(self):
+        first, second = "CARD-00000001", "CARD-00000002"
+        a, b = self.parallel()
+        self.kr(self.root, "check", second, expected=1)
+        self.kr(self.root, "worktree", second)
+        (b / "unfinished").touch()
+        (a / "first").touch()
+        head = self.commit(a, "First")
+        result = self.kr(self.root, "check", first, "--", sys.executable, "-c",
+                         "from pathlib import Path; assert Path('first').is_file()")
+        self.assertIn(head, result)
+        self.assertEqual(self.kr(self.root, "show").count("| verified "), 1)
+        self.kr(self.root, "check", expected=1)
+        self.kr(self.root, "publish", expected=1)
+        self.kr(self.root, "integrate", first)
+        self.kr(self.root, "check", first, expected=1)
+
     def test_worktree_requires_release(self):
         self.kr(self.root, "new", "Direct")
         self.kr(self.root, "start", "CARD-00000001", "--main")
