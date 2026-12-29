@@ -99,6 +99,7 @@ If checkout creation fails after registration, `kr show` lists the missing check
 
 `kr versions` lists the published release tags, newest first, and the current version.
 
+- Run `kr resume` for the local phase, Card instructions, decisions, checks and next actions. Confirm any required approvals against the original records.
 - `kr show` names all phases and the current one. Before taking it over, confirm that the previous session has stopped, then resume on that branch.
 - When `origin/main` has moved, merge it, check again and ask for approval again.
 - When records disagree, stop the dependent work and report what disagrees.

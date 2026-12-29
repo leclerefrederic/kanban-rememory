@@ -10,7 +10,7 @@ import tempfile
 from uuid import uuid4
 
 from . import issues, worktrees
-from .board import add_history, cards, find_card, local, move
+from .board import add_history, card_blocker, cards, find_card, local, move
 from .markdown import card_id
 from .project import CONFIG, parse_settings, bump, settings_path, common_directory, git, load_project
 from .worktrees import records, require_clean, is_ancestor
@@ -94,7 +94,7 @@ class Phase:
                 status = state["verified"] or "no"
                 if status != "no" and (git(root, "rev-parse", "HEAD") != status or
                                        not is_ancestor(root, "refs/heads/main", status) or
-                                       git(root, "status", "--porcelain")):
+                                       worktrees.dirty(root)):
                     status = "stale"
                 print(f"  WIP: {active}/{project.workflow['wip_limit']} | verified: {status}")
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -130,15 +130,28 @@ class Phase:
             return None
         if state["branch"] != self.branch() or state["owner"] != str(self.root):
             return f"switch to {state['branch']}"
-        if git(self.root, "status", "--porcelain", "--untracked-files=normal"):
-            return "commit the changes"
+        for stage in self.project.workflow["active"]:
+            for path in cards(self.project, stage):
+                card = card_id(path)
+                if card not in state["cards"]:
+                    return f"reconcile {card} active outside this phase"
+                if card not in state.get("worktrees", {}) and (blocker := card_blocker(path)):
+                    return f"resolve {card} blocker: {blocker}"
+        if worktrees.dirty(self.root):
+            return "commit the changes after review and any required approval"
         waiting = list(worktrees.pending(self.project, state))
         if waiting:
-            return "integrate or cancel " + ", ".join(waiting)
+            return "wait for " + ", ".join(waiting) + " before the phase check"
         if not is_ancestor(self.root, "refs/heads/main", "HEAD"):
             return "merge local main, then run check"
-        return ("ask for approval, then publish" if state["verified"] == git(self.root, "rev-parse", "HEAD")
-                else "run check")
+        if (git(self.root, "branch", "-r", "--list", "origin/main") and
+                not is_ancestor(self.root, "refs/remotes/origin/main", "HEAD")):
+            return "merge origin/main, then run check"
+        if state["verified"] == git(self.root, "rev-parse", "HEAD"):
+            return "ask for approval, then publish"
+        if state["verified"] and git(self.root, "log", "-1", "--format=%s").endswith(" with recorded merge approval"):
+            return "review the closing commit and verify publication before continuing"
+        return "run check"
 
     def guard_write(self):
         """Allow backlog intake on main even when releases are open."""

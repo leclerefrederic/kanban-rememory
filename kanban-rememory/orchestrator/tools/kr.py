@@ -41,6 +41,7 @@ def main(argv=None, root=ROOT):
     sub = parser.add_subparsers(dest="command", required=True)
     show = sub.add_parser("show", help="open phases and the current board")
     show.add_argument("--module")
+    sub.add_parser("resume", help="read the current phase and Card decisions without changing them")
     sub.add_parser("versions", help="the published release tags, newest first, and the current version")
     sub.add_parser("validate", help="check the records and documents of this checkout")
     path = sub.add_parser("path", help="the current file of a Card")
@@ -77,12 +78,22 @@ def main(argv=None, root=ROOT):
     try:
         project = load_project(root)
         phase = Phase(project)
-        if args.command == "show":
+        if args.command in ("show", "resume"):
             phase.overview()
             state = phase.state()
             if state and state.get("worktrees"):
-                project = worktrees.describe(state)
+                project = load_project(Path(state["owner"]))
+                worktrees.describe(project, state)
                 phase = Phase(project)
+            if args.command == "resume":
+                if not state:
+                    print("Phase: none in this checkout")
+                    return 0
+                print(f"Current phase: {state['branch']} | HEAD: {git(project.root, 'rev-parse', 'HEAD')}")
+                print(f"Last verified revision: {state['verified'] or 'unknown'}")
+                board.resume(project, state)
+                print(f"Next: {phase.next_action()}")
+                return 0
             if args.module:
                 project.board(args.module)
             return board.show(project, args.module, state, phase.next_action())

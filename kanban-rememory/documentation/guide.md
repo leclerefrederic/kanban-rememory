@@ -57,6 +57,8 @@ After an interruption, a change of agent or a break, ask:
 
 > Resume work in this repository. Recover the current phase and Card, check what has really been verified and continue the next authorized action. Ask me only for missing decisions.
 
+Run `python3 kanban-rememory/orchestrator/tools/kr.py resume` in the phase or a Card checkout for a read-only handoff. It shows the phase directory, revisions, Card text, decisions and recorded merge approval. It uses local Git data without fetching. An unknown approval grants no permission. Both `show` and `resume` separate the phase's next step from each pending worktree's action.
+
 The agent reports the active Card, the revision and the latest verified result, any blocker and the next action. It compares the files and the Git state with the Card and reports any conflict before continuing. Approvals that still cover the action remain valid. Work waiting for your merge approval is shown to you again, and an interrupted publication is finished first. No background service runs: a session does the work.
 
 ## Report a defect

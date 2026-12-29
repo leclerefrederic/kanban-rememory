@@ -5,8 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 
-from .board import find_card
-from .project import common_directory, git, load_project, settings_path, modules_path, journal_path
+from .board import card_blocker, find_card
+from .project import common_directory, git, settings_path, modules_path, journal_path
 
 
 def records(root):
@@ -20,8 +20,12 @@ def is_ancestor(root, ancestor, revision):
     return result.returncode == 0
 
 
+def dirty(root):
+    return git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+
+
 def require_clean(root):
-    if git(root, "status", "--porcelain", "--untracked-files=normal"):
+    if dirty(root):
         raise ValueError("Commit or remove the local changes first: only a committed revision counts.")
 
 
@@ -66,25 +70,46 @@ def remove_completed(root, state):
             print(f"Could not remove {card} in {entry['path']}: {error}")
 
 
-def describe(state):
-    project = load_project(Path(state["owner"]))
+def card_action(project, state, card, entry, path):
+    root = checkout(entry)
+    head = git(root, "rev-parse", "HEAD")
+    if git(project.root, "branch", "--show-current") != state["branch"]:
+        return "unavailable", f"restore {state['branch']} first"
+    if blocker := card_blocker(path):
+        return "waiting", blocker
+    if dirty(root):
+        return f"dirty {head}", "review local changes and resume work here"
+    if head == entry["base"]:
+        return f"unchecked {head}", "resume Card work here"
+    if head != entry["verified"]:
+        check_scope(project, state, entry, head)
+        status = "stale" if entry["verified"] else "unchecked"
+        return f"{status} {head}", f"run check {card} from the release"
+    if dirty(project.root):
+        return f"verified {head}", "resolve local release changes first"
+    if not is_ancestor(project.root, head, "HEAD"):
+        check_scope(project, state, entry, head)
+    return f"verified {head}", f"review, then integrate {card} from the release if approved"
+
+
+def describe(project, state):
     for card, entry in state["worktrees"].items():
-        if find_card(project, card)[1] in project.frozen - {project.workflow["completed"]}:
+        _, stage, path = find_card(project, card)
+        action = None
+        if stage in project.frozen - {project.workflow["completed"]}:
             status = "cancelled"
         elif entry.get("integrated"):
             status = "integrated " + entry["integrated"]
         else:
             try:
-                root = checkout(entry)
-                head = git(root, "rev-parse", "HEAD")
-                status = "verified" if entry["verified"] == head else "unchecked"
-                if git(root, "status", "--porcelain"):
-                    status = "dirty"
-                status += " " + head
-            except (OSError, ValueError, subprocess.CalledProcessError):
-                status = "missing or wrong branch"
+                status, action = card_action(project, state, card, entry, path)
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                status, action = "unavailable", str(error)
         print(f"  {card} | {entry['branch']} | {status} | {entry['path']}")
-    return project
+        if entry["verified"] and not status.startswith(("verified", "integrated")):
+            print(f"    Last verified revision: {entry['verified']}")
+        if action:
+            print(f"    Next: {action}")
 
 
 def create(phase, card):

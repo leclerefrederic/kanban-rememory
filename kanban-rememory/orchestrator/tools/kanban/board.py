@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from unicodedata import normalize
 
-from .markdown import card_id, field, header_value, moves, prose_lines
+from .markdown import MOVE, card_id, field, header_value, moves, prose_lines
 from .project import MISC
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates/card.md"
@@ -34,6 +34,36 @@ def local(directory):
         raise ValueError(f"Record path goes through a symbolic link: {directory}.")
     directory.mkdir(parents=True, exist_ok=True)
     return directory
+
+
+def card_blocker(path):
+    source = path.read_text(encoding="utf-8")
+    if field(source, "State") in ("blocked", "waiting"):
+        return field(source, "Blocker") or "review the Card blocker"
+
+
+def resume(project, phase):
+    for task_id in phase["cards"]:
+        module, stage, path = find_card(project, task_id)
+        if module != phase["module"] or stage not in project.frozen.union(project.workflow["active"]):
+            raise ValueError(f"Reconcile {task_id} in {module}/{stage} with the phase.")
+        print(f"{task_id} | {stage} | {path.relative_to(project.root)}")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        prose = list(prose_lines(lines))
+        start = next((i for i, line in prose if line.startswith("# ")), 0)
+        history = next((i for i, line in prose if line == "## History"), len(lines))
+        # Keep free-form restrictions verbatim, including older Card formats.
+        print("\n".join(lines[start:history]).strip())
+        decisions = [line for i, line in prose if i > history and line.strip() and not MOVE.match(line)]
+        approvals = [line for line in decisions if re.match(
+            r"^- \d{4}-\d{2}-\d{2}T\S+ — Merge approved for the verified candidate `[a-f0-9]{40,64}`:", line)]
+        decisions = [line for line in decisions if line not in approvals]
+        if decisions:
+            print("Decisions (latest last):")
+            print("\n".join(decisions))
+        else:
+            print("Last decision: unknown")
+        print("Recorded merge approval:", approvals[-1] if approvals else "unknown")
 
 
 def show(project, module=None, phase=None, action=None):

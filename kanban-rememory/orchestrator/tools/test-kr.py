@@ -272,6 +272,9 @@ class KrTests(unittest.TestCase):
 
         with mock.patch.object(Path, "unlink", interrupt):
             self.assertIn("interrupted", self.kr(remaining, *publish, self.git(remaining, "rev-parse", "HEAD"), expected=1))
+        summary = self.kr(remaining, "resume")
+        self.assertIn("Recorded merge approval: - ", summary)
+        self.assertIn("review the closing commit", summary)
         self.kr(remaining, "publish", "--summary", "Delivery")
         self.assertEqual(self.git(self.root, "rev-parse", "origin/main"), self.git(self.root, "rev-parse", "v0.2.0"))
         day, = (self.root / "project/rememory").glob("*.md")
@@ -296,6 +299,10 @@ class KrTests(unittest.TestCase):
         self.assertEqual(self.kr(root, "show").count("| verified "), 2)
         (a / "extra").touch()
         self.commit(a, "Adjust")
+        shown = self.kr(root, "show")
+        self.assertIn(f"stale {self.git(a, 'rev-parse', 'HEAD')}", shown)
+        self.assertIn(f"run check {first}", shown)
+        self.assertIn(f"integrate {second}", shown)
         self.assertIn("Run check", self.kr(root, "integrate", first, expected=1))
         self.kr(a, "check")
         self.kr(a, "check", "--", sys.executable, "-c", "exit(1)", expected=1)
@@ -303,6 +310,15 @@ class KrTests(unittest.TestCase):
         self.kr(a, "check")
         self.kr(root, "integrate", first)
         self.kr(root, "move", first, "cancellation", expected=1)
+        extra = b / "local"
+        extra.touch()
+        shown = self.kr(root, "show")
+        self.assertNotIn("integrate or cancel", shown)
+        self.assertIn(f"Next: wait for {second}", shown)
+        self.assertIn("dirty", shown)
+        self.assertIn("review local changes", shown)
+        extra.unlink()
+        self.assertIn(f"integrate {second}", self.kr(root, "show"))
         self.kr(root, "integrate", second)
         self.kr(root, "publish", "--summary", "Both", "--approval", "Yes", expected=1)
         self.kr(root, "check")
@@ -333,6 +349,20 @@ class KrTests(unittest.TestCase):
         self.kr(self.root, "publish", expected=1)
         self.kr(self.root, "integrate", first)
         self.kr(self.root, "check", first, expected=1)
+
+    def test_resume_from_card_reads_release_without_writing(self):
+        a, _ = self.parallel()
+        path = self.card(self.root, "CARD-00000001")
+        path.write_text(path.read_text().replace("## History", "Keep F4.\n## History") +
+                        "\n- 2026-12-29 — Review before commit.\n")
+        before = self.git(self.root, "diff")
+        summary = self.kr(a, "resume")
+        for value in ("codex/phase-001", str(a), "Keep F4.", "- 2026-12-29 — Review before commit.",
+                      "Recorded merge approval: unknown", "Last verified revision: unknown"):
+            self.assertIn(value, summary)
+        self.assertEqual(self.git(self.root, "diff"), before)
+        self.git(a, "switch", "-qc", "other")
+        self.assertIn("Restore codex/card-001", self.kr(self.root, "resume"))
 
     def test_worktree_requires_release(self):
         self.kr(self.root, "new", "Direct")
