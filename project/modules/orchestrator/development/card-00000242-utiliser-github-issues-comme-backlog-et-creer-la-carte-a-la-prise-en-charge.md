@@ -13,7 +13,7 @@ Plusieurs personnes ou agents peuvent proposer, rédiger, discuter et prioriser 
 
 ## Scope and authorization
 
-F demande uniquement l’inscription au backlog local de KR. Ajouter un mode facultatif dans `kanban-rememory.json` avec `"backlog": "github"`. Conserver le mode `local` par défaut et la possibilité de démarrer directement une carte sans issue.
+F demande le démarrage des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Ajouter un mode facultatif dans `kanban-rememory.json` avec `"backlog": "github"`. Conserver le mode `local` par défaut et la possibilité de démarrer directement une carte sans issue.
 
 L’issue fait foi avant la prise en charge, puis la carte KR fait foi pour l’exécution. Aucune synchronisation bidirectionnelle automatique du périmètre.
 
@@ -30,3 +30,5 @@ L’issue fait foi avant la prise en charge, puis la carte KR fait foi pour l’
 ## Execution and evidence
 
 ## History
+
+- 2026-12-29T11:33:34+01:00 — Stage moved from `backlog` to `development`.

@@ -13,7 +13,7 @@ Chaque projet peut automatiser ses actions après publication et conserver ses p
 
 ## Scope and authorization
 
-F demande uniquement l’inscription au backlog. Un seul hook, sans moteur de plugins ni dépendance supplémentaire. Le projet fournit et maintient son script hors du kit, choisit les actions et leur ordre et garantit leur relance sans doublons. La migration de Vivacademy est hors périmètre.
+F demande le démarrage des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Un seul hook, sans moteur de plugins ni dépendance supplémentaire. Le projet fournit et maintient son script hors du kit, choisit les actions et leur ordre et garantit leur relance sans doublons. La migration de Vivacademy est hors périmètre.
 
 Exemple de configuration dans `kanban-rememory.json`
 
@@ -37,3 +37,5 @@ Exemple de configuration dans `kanban-rememory.json`
 ## Execution and evidence
 
 ## History
+
+- 2026-12-29T11:33:34+01:00 — Stage moved from `backlog` to `development`.

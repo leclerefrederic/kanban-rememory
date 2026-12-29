@@ -13,7 +13,7 @@ L’orchestrateur adapte le niveau de détail de chaque carte à la complexité 
 
 ## Scope and authorization
 
-F demande uniquement l’inscription au backlog. Adapter le workflow et le modèle de carte. Laisser le choix du niveau de détail à l’orchestrateur, sans option `--lite` ni classification de complexité.
+F demande le démarrage des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Adapter le workflow et le modèle de carte. Laisser le choix du niveau de détail à l’orchestrateur, sans option `--lite` ni classification de complexité.
 
 ## Acceptance criteria
 
@@ -38,3 +38,5 @@ Remplacer « Enregistrer » par « Sauvegarder » dans le formulaire utilisateur
 ## Execution and evidence
 
 ## History
+
+- 2026-12-29T11:33:34+01:00 — Stage moved from `backlog` to `development`.
