@@ -19,6 +19,8 @@ Chaque phase de release dispose de sa branche, de son worktree et d’un orchest
 
 Le backlog reste accessible depuis main pendant les releases. Rédiger et enregistrer une spec au backlog ne démarre aucune phase et ne consomme aucune place de WIP. Le travail directement sur main conserve son fonctionnement actuel. Les garanties de publication indépendante visent les phases de release.
 
+La limite workflow.wip_limit s’applique séparément à chaque phase. Chaque phase peut accueillir jusqu’à 10 cartes actives, cartes bloquées comprises, sans plafond cumulé par module.
+
 Adapter les commandes kr, les contrôles, le workflow et le guide. La coordination se limite à un clone.
 
 ## Acceptance criteria
@@ -26,7 +28,8 @@ Adapter les commandes kr, les contrôles, le workflow et le guide. La coordinati
 - Avec A en attente d’approbation, créer et committer une spec sur main puis démarrer B depuis cette spec laisse intacts la branche, les fichiers et le candidat de A. La spec peut aussi rester au backlog, même à capacité pleine.
 - Depuis chaque dossier, kr show distingue les phases ouvertes, leur module, branche, chemin, cartes et état de vérification. Il indique la phase courante. Une commande qui exige une phase sans pouvoir l’identifier échoue sans écrire et indique où la lancer.
 - Deux créations simultanées produisent des identifiants de carte distincts. Deux démarrages visant la même carte ne donnent qu’un propriétaire. Les copies d’une carte dans les autres branches ne permettent ni de la reprendre ni de la compter deux fois.
-- Avec neuf cartes actives sur une limite de dix dans un module, deux démarrages simultanés dans des phases différentes n’en acceptent qu’un. Les cartes bloquées comptent. Un autre module conserve sa capacité.
+- Si A et B concernent le même module et comptent chacune neuf cartes actives, démarrer simultanément une carte distincte dans chaque phase réussit. kr show affiche 10/10 pour chacune. Chaque phase refuse une onzième carte active.
+- Si deux cartes démarrent simultanément dans une même phase à 9/10, une seule est acceptée, même si une des neuf cartes est bloquée.
 - Vérifier une carte, l’intégrer, modifier un candidat ou échouer à un contrôle dans B ne change pas les résultats de A. Chaque demande d’approbation identifie la phase et la révision vérifiée. L’accord donné pour A ne permet jamais de publier B.
 - Si A et B tentent de publier ensemble, une seule publication avance à la fois. La seconde attend ou signale qu’il faut réessayer, sans écraser main ni réserver le même tag. Toute avance de main local ou distant doit être intégrée avant publication, y compris les specs du backlog.
 - Publier B en premier livre uniquement ses changements et ses cartes en plus du contenu de main, avec son approbation, son entrée de journal, son tag et son éventuelle notification. Seuls les worktrees de B devenus inutiles et propres sont retirés. A reste accessible avec ses modifications locales.
@@ -40,4 +43,5 @@ Adapter les commandes kr, les contrôles, le workflow et le guide. La coordinati
 
 ## History
 
+- F fixe la capacité à 10 cartes par phase, y compris pour plusieurs phases du même module.
 - F demande de spécifier plusieurs phases concurrentes dans le même clone, avec approbation et publication propres à chacune, pour pouvoir rédiger des specs sans attendre.
