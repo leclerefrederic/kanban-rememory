@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-from kanban import board, worktrees
+from kanban import board, issues, worktrees
 from kanban.phase import Phase
 from kanban.project import git, load_project
 from kanban.validation import validate
@@ -53,7 +53,10 @@ def main(argv=None, root=ROOT):
     move.add_argument("card", type=card)
     move.add_argument("stage")
     start = sub.add_parser("start", help="open the phase with a Card, or add its next Card")
-    start.add_argument("card", type=card)
+    source = start.add_mutually_exclusive_group(required=True)
+    source.add_argument("card", nargs="?", type=card)
+    source.add_argument("--issue", type=int, help="reserve and start a GitHub issue by number")
+    start.add_argument("--module", help="target module for --issue (default misc)")
     where = start.add_mutually_exclusive_group()
     where.add_argument("--main", action="store_true", help="first Card: deliver directly on main")
     where.add_argument("--release", action="store_true", help="first Card: deliver on a release branch, tagged when published")
@@ -102,6 +105,9 @@ def main(argv=None, root=ROOT):
             return phase.check(commands)
         body = sys.stdin.read() if args.command == "new" and args.body else None
         with worktrees.locked(phase.lock):
+            if args.command == "new" or (args.command == "start" and args.issue is not None):
+                roots = set(phase.checkouts().values()) - {root}
+                other_boards = (path / project.directory / "modules" for path in roots)
             if args.command == "worktree":
                 return worktrees.create(phase, args.card)
             if args.command == "integrate":
@@ -110,13 +116,17 @@ def main(argv=None, root=ROOT):
                 print(board.find_card(project, args.card)[2].relative_to(root))
             elif args.command == "new":
                 phase.guard_write()
-                roots = set(phase.checkouts().values()) - {root}
-                board.new(project, args.title, args.module, body, (path / project.directory / "modules" for path in roots))
+                board.new(project, args.title, args.module, body, other_boards)
             elif args.command == "move":
                 board.move(project, args.card, args.stage, phase.guard_move)
             elif args.command == "start":
-                return phase.start(args.card, "main" if args.main else "release" if args.release else None,
-                                   args.bump or ("patch" if args.main else "minor"))
+                mode = "main" if args.main else "release" if args.release else None
+                part = args.bump or ("patch" if args.main else "minor")
+                if args.issue is not None:
+                    return issues.start(phase, args.issue, args.module or "misc", mode, part, other_boards)
+                if args.module:
+                    parser.error("--module requires --issue with start.")
+                return phase.start(args.card, mode, part)
             else:
                 return phase.publish(args.summary, args.approval, args.notify, args.language, args.revision)
             return 0

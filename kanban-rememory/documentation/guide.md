@@ -83,3 +83,35 @@ Each repository selects its alert destinations in `kanban-rememory.json`. Set `c
 ```
 
 Edit the `notifications` entry alongside the other repository settings. Set both `active` flags to `true` to send to both services, or both to `false` to pause all alerts. Credentials stay in private files outside the repository. `notifications.py status` shows the flags and local file presence. When upgrading a repository with no `notifications` entry, an existing local Telegram configuration continues to drive alerts until you add the entry.
+
+## GitHub Issues
+
+The default `"backlog": "local"` keeps the backlog in Git. For a GitHub.com project, set `"backlog": "github"` in `kanban-rememory.json`. Use a GitHub SSH or HTTPS `origin` and an authenticated GitHub CLI (`gh`) with permission to manage issues and labels. Keep current specifications in the issue title and body. Drafting, discussing and prioritizing issues requires no change to main or an open release.
+
+Ask the agent to start issue #42. In a release checkout, for example, it runs `kr start --issue 42 --module misc --release`. KR reserves the open issue by creating the unique repository label `kr-reserved-42` and attaches it to the issue. Leave these labels to KR. A second agent cannot create the same reservation. The new Card links to the issue and captures its title and body at intake. The Card now governs scope. Explicitly record any agreed changes there. Editing the issue alone never updates the Card. You can still start a direct Card with `kr new` and `kr start`.
+
+After publication KR comments with the version and closes the delivered issue. A cancelled Card leaves the issue open. KR removes its reservation in either case. If GitHub is unavailable or intake was interrupted, check active phases across clones before removing a stale label. If delivery already succeeded, confirm the version comment and close the issue manually before removing the label. Never repeat a publication for issue cleanup.
+
+## After publication
+
+To run project-specific actions, add this entry to `kanban-rememory.json` and commit the script outside the kit.
+
+```json
+{
+  "hooks": {
+    "post_publish": ["node", "scripts/post-publish.mjs"]
+  }
+}
+```
+
+With no hook, nothing extra runs. Use an interpreter and a project-relative script or a directly executable `./script`, followed by any arguments. KR passes the arguments directly without a shell. Review the command, script, dependencies and external actions before approval. Use a tracked regular file without symlinks. KR checks the command and script against the approved revision.
+
+After publishing main and its tag, synchronizing local main and finishing phase cleanup, KR invokes the script once from the main checkout. It supplies `KR_SHA` (full published commit), `KR_VERSION` (without the v prefix) and `KR_CARDS` (JSON array of delivered Card IDs excluding cancellations).
+
+A failed hook leaves the release published. KR reports the failure and the three values. Fix the cause and rerun only the script from the main checkout at that revision, substituting the reported values. For example, for version 1.2.3:
+
+```sh
+KR_SHA="$(git rev-parse 'v1.2.3^{commit}')" KR_VERSION=1.2.3 KR_CARDS='["CARD-00000217","CARD-00000218"]' node scripts/post-publish.mjs
+```
+
+KR never retries automatically. Make each action safe to repeat, for example by checking whether it already delivered that SHA.

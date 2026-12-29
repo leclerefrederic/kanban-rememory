@@ -1,0 +1,86 @@
+"""GitHub issue intake, reserved across clones by a unique repository label."""
+
+import json
+import re
+import subprocess
+import sys
+from textwrap import indent
+
+from . import board
+from .markdown import card_id
+from .project import git
+
+
+def repository(root):
+    url = git(root, "remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                         r"([\w.-]+/[\w.-]+?)(?:\.git)?/?", url)
+    if not match:
+        raise ValueError("Issue intake requires a github.com origin (SSH or HTTPS).")
+    return match[1]
+
+
+def api(root, repo, method, path, **fields):
+    command = ["gh", "api", "--hostname", "github.com", "-X", method, f"repos/{repo}/{path}"]
+    if fields:
+        command += ["--input", "-"]
+    result = subprocess.run(command, cwd=root, input=json.dumps(fields), text=True, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"GitHub {method} {path} failed.")
+    if method == "GET":
+        return json.loads(result.stdout)
+
+
+def release(root, repo, number):
+    try:
+        api(root, repo, "DELETE", f"labels/kr-reserved-{number}")
+    except (OSError, ValueError) as error:
+        print(f"Remove label kr-reserved-{number} in {repo} manually: {error}", file=sys.stderr)
+
+
+def start(phase, number, module, mode, part, other_boards):
+    if phase.project.backlog != "github" or number < 1:
+        raise ValueError('Use a positive issue number with "backlog": "github".')
+    root = phase.root
+    phase.project.board(module)
+    if phase.state() is None and not mode:
+        raise ValueError("Choose --main or --release before reserving an issue.")
+    repo = repository(root)
+    label = f"kr-reserved-{number}"
+    endpoint = f"issues/{number}"
+    try:
+        api(root, repo, "POST", "labels", name=label, color="d4c5f9", description=f"KR reservation for issue #{number}")
+    except ValueError as error:
+        if "422" in str(error) or "already_exists" in str(error):
+            raise ValueError(f"Cannot reserve {repo}#{number}. Check existing reservation {label}.") from error
+        raise
+    path = None
+    try:
+        issue = api(root, repo, "GET", endpoint)
+        if "pull_request" in issue or issue.get("state") != "open":
+            raise ValueError(f"Expected an open issue at {repo}#{number}.")
+        api(root, repo, "POST", endpoint + "/labels", labels=[label])
+        # Keep external Markdown out of KR's history and local link validation.
+        snapshot = indent(issue.get("body") or "", "> ")
+        body = (f"GitHub [#{number}](https://github.com/{repo}/issues/{number})\n\n"
+                f"````markdown\n{snapshot}\n````\n\n## History")
+        path = board.new(phase.project, issue["title"], module, body, other_boards)
+        return phase.start(card_id(path), mode, part, issue=(repo, number))
+    except Exception:
+        if path:
+            path.unlink(missing_ok=True)
+        release(root, repo, number)
+        raise
+
+
+def finish(root, issues, delivered, tag):
+    for card, (repo, number) in issues.items():
+        if card in delivered:
+            endpoint = f"issues/{number}"
+            try:
+                api(root, repo, "POST", endpoint + "/comments", body=f"{card} delivered in {tag}.")
+                api(root, repo, "PATCH", endpoint, state="closed", state_reason="completed")
+            except (OSError, ValueError) as error:
+                print(f"Published {tag}. Check {repo}#{number} and its reservation manually: {error}", file=sys.stderr)
+                continue
+        release(root, repo, number)

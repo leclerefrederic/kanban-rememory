@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 CONFIG = "kanban-rememory.json"
 KEYS = ("name", "modules", "workflow", "version", "directory")
-OPTIONAL = ("kit", "notifications")
+OPTIONAL = ("kit", "notifications", "hooks", "backlog")
 WORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 MODULE = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
@@ -51,6 +51,22 @@ def check(data):
         raise ValueError("modules must include misc.")
     if not isinstance(data["version"], str) or not VERSION.fullmatch(data["version"]):
         raise ValueError("version must be a release number such as 0.1.0.")
+    if data.get("backlog", "local") not in ("local", "github"):
+        raise ValueError("backlog must be local or github.")
+    hooks = data.get("hooks", {})
+    if not isinstance(hooks, dict) or set(hooks) - {"post_publish"}:
+        raise ValueError("hooks accepts only post_publish.")
+    command = hooks.get("post_publish")
+    if "post_publish" in hooks:
+        if (not isinstance(command, list) or not command
+                or not all(isinstance(arg, str) and arg.strip() and "\0" not in arg for arg in command)):
+            raise ValueError("hooks.post_publish needs a nonempty argument list.")
+        program = command[0]
+        if not program.startswith("./") and (len(command) < 2 or ("/" in program and not Path(program).is_absolute())):
+            raise ValueError("Use ./script or an interpreter followed by a project script.")
+        script = program if program.startswith("./") else command[1]
+        if script.startswith("-") or Path(script).is_absolute() or ".." in Path(script).parts:
+            raise ValueError("Use a project script (./script or interpreter script).")
     if "notifications" in data:
         check_notifications(data["notifications"])
     stages = check_workflow(data["workflow"])

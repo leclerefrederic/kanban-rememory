@@ -12,7 +12,7 @@ CONFIG = "kanban-rememory.json"
 WORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 MISC = "misc"
 KEYS = ("name", "modules", "workflow", "version", "directory")
-OPTIONAL = ("kit", "notifications")
+OPTIONAL = ("kit", "notifications", "hooks", "backlog")
 NOTIFICATION_SERVICES = ("slack", "telegram")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 MODULE = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
@@ -28,6 +28,8 @@ class Project:
     version: str
     directory: str = "project"
     notifications: dict = None
+    post_publish: list = None
+    backlog: str = "local"
 
     def board(self, module):
         if module not in self.modules:
@@ -125,8 +127,25 @@ def parse_settings(root, source):
         version = data["version"]
         if not isinstance(version, str) or not VERSION.fullmatch(version):
             raise ValueError("version must be a release number such as 0.1.0.")
+        if data.get("backlog", "local") not in ("local", "github"):
+            raise ValueError("backlog must be local or github.")
+        hooks = data.get("hooks", {})
+        if not isinstance(hooks, dict) or set(hooks) - {"post_publish"}:
+            raise ValueError("hooks accepts only post_publish.")
+        command = hooks.get("post_publish")
+        if "post_publish" in hooks:
+            if (not isinstance(command, list) or not command
+                    or not all(isinstance(arg, str) and arg.strip() and "\0" not in arg for arg in command)):
+                raise ValueError("hooks.post_publish needs a nonempty argument list.")
+            program = command[0]
+            if not program.startswith("./") and (len(command) < 2 or ("/" in program and not Path(program).is_absolute())):
+                raise ValueError("Use ./script or an interpreter followed by a project script.")
+            script = program if program.startswith("./") else command[1]
+            if script.startswith("-") or Path(script).is_absolute() or ".." in Path(script).parts:
+                raise ValueError("Use a project script (./script or interpreter script).")
         notifications = check_notifications(data["notifications"]) if "notifications" in data else None
-        return Project(root, name, tuple(modules), check_workflow(data["workflow"]), version, directory, notifications)
+        return Project(root, name, tuple(modules), check_workflow(data["workflow"]), version, directory,
+                       notifications, command, data.get("backlog", "local"))
     except ValueError as error:
         raise ValueError(f"Invalid kanban-rememory.json: {error}") from None
 

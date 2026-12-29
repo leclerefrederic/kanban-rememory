@@ -109,6 +109,91 @@ class KrTests(unittest.TestCase):
         output = [job.communicate(timeout=30)[0] for job in jobs]
         return [job.returncode for job in jobs], output
 
+    def test_post_publish_release_and_main(self):
+        root = self.root
+        output = self.base / "delivered"
+        script = root / "delivery.py"
+        script.write_text("import json, os, sys\nwith open(sys.argv[1], 'a') as f:\n"
+                          "    print(json.dumps([os.getcwd(), os.environ['KR_SHA'], os.environ['KR_VERSION'], "
+                          "json.loads(os.environ['KR_CARDS'])]), file=f)\n")
+        self.settings["hooks"] = {"post_publish": [sys.executable, script.name, str(output)]}
+        (root / "kanban-rememory.json").write_text(json.dumps(self.settings))
+        self.commit(root, "Setup")
+        release = self.base / "release"
+        self.git(root, "worktree", "add", "-qb", "phase-1", release)
+        self.kr(release, "new", "First")
+        self.kr(release, "start", "CARD-00000001", "--release")
+        self.commit(release, "Ready")
+        publish = ["publish", "--summary", "Delivery", "--approval", "Yes"]
+        self.kr(release, *publish, expected=1)
+        self.assertFalse(output.exists())
+        self.kr(release, "check")
+        self.kr(release, *publish)
+        self.assertFalse(release.exists())
+        self.assertEqual(json.loads(output.read_text()), [str(root), self.git(root, "rev-parse", "HEAD"),
+                                                        "0.1.0", ["CARD-00000001"]])
+        script.write_text("raise SystemExit(2)")
+        self.kr(root, "new", "Second")
+        self.kr(root, "start", "CARD-00000002", "--main")
+        self.commit(root, "Ready")
+        self.kr(root, "check")
+        self.assertIn("post_publish failed", self.kr(root, *publish))
+        self.assertIn("Phase: none", self.kr(root, "show"))
+        self.assertEqual(self.git(root, "rev-parse", "v0.1.1"), self.git(root, "rev-parse", "origin/main"))
+
+    def test_hook_refuses_changed_script(self):
+        from kanban.phase import post_publish
+        script = self.root / "delivery.py"
+        script.write_text("pass")
+        head = self.commit(self.root, "Approved")
+        script.write_text("open('unexpected', 'w').close()")
+        with redirect_stderr(io.StringIO()) as output:
+            post_publish(self.root, [sys.executable, script.name], head, head, "v1.0.0", [])
+        self.assertIn("differs", output.getvalue())
+        self.assertFalse((self.root / "unexpected").exists())
+
+    def test_github_issue_lifecycle(self):
+        root = self.root
+        start = ["start", "--issue", "42", "--module", "a"]
+        self.assertIn("backlog", self.kr(root, *start, "--main", expected=1))
+        self.settings["backlog"] = "github"
+        (root / "kanban-rememory.json").write_text(json.dumps(self.settings))
+        issue = dict(title="Fix", body="Keep this\n## History\n[link](missing)\n````", state="open")
+        labels, closed = set(), []
+        def api(cwd, repo, method, path, **fields):
+            self.assertEqual(repo, "test/fixture")
+            if path == "labels":
+                if fields["name"] in labels:
+                    raise ValueError("HTTP 422")
+                labels.add(fields["name"])
+            elif method == "DELETE":
+                labels.remove(path.split("/")[-1])
+            elif method == "GET":
+                return issue
+            elif method == "PATCH" or path.endswith("/comments"):
+                closed.append((path, fields))
+        with mock.patch("kanban.issues.api", api), mock.patch("kanban.issues.repository", return_value="test/fixture"):
+            self.kr(root, *start, "--main")
+            self.assertIn("reservation", self.kr(root, *start, expected=1))
+            self.kr(root, "start", "--issue", "43", "--module", "a", expected=1)
+            self.assertEqual(labels, {"kr-reserved-42"})
+            self.assertFalse(list((self.board("a") / "backlog").glob("*.md")))
+            issue["body"] = "Changed"
+            card = self.card(root, "CARD-00000001").read_text()
+            self.assertIn("Keep this", card)
+            self.assertIn("github.com/test/fixture/issues/42", card)
+            self.commit(root, "Ready")
+            publish = ["publish", "--summary", "Ready", "--approval", "Yes"]
+            self.kr(root, *publish, expected=1)
+            self.assertFalse(closed)
+            self.kr(root, "check")
+            self.kr(root, *publish)
+            self.assertEqual(closed[0], ("issues/42/comments", {"body": "CARD-00000001 delivered in v0.0.1."}))
+            self.assertEqual(closed[1][1]["state"], "closed")
+            self.assertFalse(labels)
+            self.kr(root, "new", "Direct")
+            self.kr(root, "start", "CARD-00000002", "--main")
+
     def test_concurrent_starts(self):
         for title in ("First", "Second", "Third"):
             self.kr(self.root, "new", title)

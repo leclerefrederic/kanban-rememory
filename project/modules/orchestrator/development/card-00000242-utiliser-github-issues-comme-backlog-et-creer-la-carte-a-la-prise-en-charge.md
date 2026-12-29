@@ -13,7 +13,7 @@ Plusieurs personnes ou agents peuvent proposer, rédiger, discuter et prioriser 
 
 ## Scope and authorization
 
-F demande le démarrage des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Ajouter un mode facultatif dans `kanban-rememory.json` avec `"backlog": "github"`. Conserver le mode `local` par défaut et la possibilité de démarrer directement une carte sans issue.
+F autorise l’implémentation des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Ajouter un mode facultatif dans `kanban-rememory.json` avec `"backlog": "github"`. Conserver le mode `local` par défaut et la possibilité de démarrer directement une carte sans issue.
 
 L’issue fait foi avant la prise en charge, puis la carte KR fait foi pour l’exécution. Aucune synchronisation bidirectionnelle automatique du périmètre.
 
@@ -28,6 +28,8 @@ L’issue fait foi avant la prise en charge, puis la carte KR fait foi pour l’
 - Même en mode GitHub, une carte sans issue peut démarrer et suivre le cycle habituel jusqu’à la publication.
 
 ## Execution and evidence
+
+Tests avec GitHub simulé. Deux dépôts concurrents ont tenté de réserver la même issue, un seul a créé la carte. Vérification du contenu figé, de la capacité, de la clôture avec version après publication et du démarrage sans issue. Aucun appel sur une issue réelle.
 
 ## History
 

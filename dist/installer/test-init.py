@@ -52,6 +52,8 @@ class InitTests(unittest.TestCase):
     def test_refuses_proposals_the_tools_would_reject(self):
         bad = self.base / "bad.json"
         for change, message in (({"workflow": dict(WORKFLOW, stages=["backlog", "development", "completion"])}, "stages"),
+                                ({"hooks": {"post_publish": "run"}}, "post_publish"),
+                                ({"backlog": "unknown"}, "backlog"),
                                 ({"modules": ["a"]}, "include misc"), ({"directory": "kanban-rememory"}, "directory"),
                                 ({"directory": "../x"}, "directory"), ({"kit": "x"}, "kit"), ({"other": 1}, "must contain"),
                                 ({"workflow": dict(WORKFLOW, timezone="Mars/Base")}, "time zone"),
@@ -68,6 +70,8 @@ class InitTests(unittest.TestCase):
     def test_kr_accepts_what_the_installer_wrote(self):
         shutil.copytree(HERE.parents[1] / "kanban-rememory/orchestrator/tools", self.root / "kanban-rememory/orchestrator/tools",
                         ignore=shutil.ignore_patterns("__pycache__", "test-*.py"))
+        self.proposal.write_text(json.dumps(dict(self.settings, backlog="github",
+                                                 hooks={"post_publish": ["node", "scripts/post.mjs"]})))
         self.init(self.proposal, "--apply")
         subprocess.check_call(["git", "init", "-q", "-b", "main"], cwd=self.root)
         result = subprocess.run(["python3", "kanban-rememory/orchestrator/tools/kr.py", "validate"], cwd=self.root,

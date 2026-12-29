@@ -9,10 +9,10 @@ import sys
 import tempfile
 from uuid import uuid4
 
-from . import worktrees
+from . import issues, worktrees
 from .board import add_history, cards, find_card, local, move
 from .markdown import card_id
-from .project import bump, settings_path, common_directory, git, load_project
+from .project import CONFIG, parse_settings, bump, settings_path, common_directory, git, load_project
 from .worktrees import records, require_clean, is_ancestor
 from .report import report
 from .validation import validate
@@ -27,6 +27,23 @@ def origin_main(root):
     except subprocess.CalledProcessError:
         raise ValueError("Could not fetch origin/main: check and publish compare with it.") from None
     return git(root, "rev-parse", "refs/remotes/origin/main")
+
+
+def post_publish(root, command, verified, head, tag, delivered):
+    if not command:
+        return
+    env = dict(KR_SHA=head, KR_VERSION=tag[1:], KR_CARDS=json.dumps(delivered))
+    try:
+        index = 0 if command[0].startswith("./") else 1
+        script = root / command[index]
+        if script.resolve() != script or not script.is_file():
+            raise ValueError("Expected a regular project script without symlinks.")
+        approved = subprocess.check_output(["git", "show", f"{verified}:{script.relative_to(root)}"], cwd=root)
+        if script.read_bytes() != approved:
+            raise ValueError("The script differs from the approved revision.")
+        subprocess.run(command, cwd=root, env={**os.environ, **env}, check=True)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"Published {tag}. post_publish failed: {error}. Retry the script only with {env}", file=sys.stderr)
 
 
 class Phase:
@@ -154,7 +171,7 @@ class Phase:
         if (stage in active or destination in active) and (state is None or task_id not in state["cards"]):
             raise ValueError(f"{task_id} is not in the active phase.")
 
-    def start(self, task_id, mode=None, part="patch"):
+    def start(self, task_id, mode=None, part="patch", issue=None):
         """Open the phase with its first Card, or add the next Card, and move it to the first active stage.
 
         The first Card chooses where the phase works: on main, or on a release branch that is tagged when published.
@@ -184,6 +201,8 @@ class Phase:
             if module != previous["module"]:
                 raise ValueError(f"The phase delivers {previous['module']} Cards; {task_id} belongs to {module}.")
             state = {**previous, "cards": [*previous["cards"], task_id]} if task_id not in previous["cards"] else previous
+        if issue:
+            state["issues"] = {**state.get("issues", {}), task_id: issue}
         self.save(state)
         try:
             move(self.project, task_id, self.project.workflow["active"][0], lambda *_: None)
@@ -334,9 +353,15 @@ class Phase:
                    if not path.startswith(allowed)]
         if outside:
             raise ValueError(f"The closing commit may change only Cards and the journal: {', '.join(outside)}.")
+        approved = parse_settings(self.root, git(self.root, "show", f"{verified}:{CONFIG}").encode())
+        if approved.post_publish != self.project.post_publish:
+            raise ValueError("post_publish differs from the approved revision.")
+        delivered = []
         marker = f"candidate `{verified}`"
         for card in state["cards"]:
             _, stage, path = find_card(self.project, card)
+            if stage not in self.cancelled:
+                delivered.append(card)
             if stage not in self.cancelled and (stage != self.project.workflow["completed"]
                                                 or marker not in path.read_text(encoding="utf-8")):
                 raise ValueError(f"{card} lacks its closure: reset to the verified revision and publish again.")
@@ -375,8 +400,8 @@ class Phase:
             print((alert.stdout + alert.stderr).strip())
         self.file.unlink()
         if state["branch"] != "main":
-            if main != self.root:
-                try:
+            try:
+                if main != self.root:
                     require_clean(self.root)
                     if git(self.root, "rev-parse", "HEAD") != head:
                         raise ValueError("the release revision changed")
@@ -387,8 +412,9 @@ class Phase:
                     else:
                         git(self.root, "switch", "--quiet", "--detach", head)
                         print(f"Kept release checkout at {self.root}.")
-                except (OSError, ValueError, subprocess.CalledProcessError) as error:
-                    print(f"Kept release checkout at {self.root}: {error}")
-                    return 0
-            git(main, "branch", "--quiet", "--delete", state["branch"])
+                git(main, "branch", "--quiet", "--delete", state["branch"])
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"Kept release checkout or branch at {self.root}: {error}")
+        issues.finish(main or self.root, state.get("issues", {}), delivered, tag)
+        post_publish(main or self.root, approved.post_publish, verified, head, tag, delivered)
         return 0

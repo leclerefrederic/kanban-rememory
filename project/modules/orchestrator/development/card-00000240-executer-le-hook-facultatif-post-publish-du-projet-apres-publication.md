@@ -13,7 +13,7 @@ Chaque projet peut automatiser ses actions après publication et conserver ses p
 
 ## Scope and authorization
 
-F demande le démarrage des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Un seul hook, sans moteur de plugins ni dépendance supplémentaire. Le projet fournit et maintient son script hors du kit, choisit les actions et leur ordre et garantit leur relance sans doublons. La migration de Vivacademy est hors périmètre.
+F autorise l’implémentation des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Un seul hook, sans moteur de plugins ni dépendance supplémentaire. Le projet fournit et maintient son script hors du kit, choisit les actions et leur ordre et garantit leur relance sans doublons. La migration de Vivacademy est hors périmètre.
 
 Exemple de configuration dans `kanban-rememory.json`
 
@@ -35,6 +35,8 @@ Exemple de configuration dans `kanban-rememory.json`
 - Le guide montre comment configurer le hook et relancer le script seul avec les mêmes valeurs, sans republier. Il précise que le script du projet doit éviter les doublons lors d’une relance.
 
 ## Execution and evidence
+
+Tests en dépôts temporaires réussis sur main et en release. Le script reçoit le SHA publié, la version et les cartes depuis le dossier principal après nettoyage. Une publication refusée ne le lance pas. Une modification locale du script est refusée et un échec du hook laisse la phase publiée.
 
 ## History
 

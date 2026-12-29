@@ -13,7 +13,7 @@ L’orchestrateur adapte le niveau de détail de chaque carte à la complexité 
 
 ## Scope and authorization
 
-F demande le démarrage des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Adapter le workflow et le modèle de carte. Laisser le choix du niveau de détail à l’orchestrateur, sans option `--lite` ni classification de complexité.
+F autorise l’implémentation des cartes 240, 241 et 242 dans la même phase de release. La publication reste à autoriser. Adapter le workflow et le modèle de carte. Laisser le choix du niveau de détail à l’orchestrateur, sans option `--lite` ni classification de complexité.
 
 ## Acceptance criteria
 
@@ -36,6 +36,8 @@ Remplacer « Enregistrer » par « Sauvegarder » dans le formulaire utilisateur
 ```
 
 ## Execution and evidence
+
+Modèle court et exemple ajoutés au workflow. La suite KR vérifie la création, les transitions et l’historique automatique avec le modèle court. Les cartes détaillées existantes passent la validation.
 
 ## History
 
