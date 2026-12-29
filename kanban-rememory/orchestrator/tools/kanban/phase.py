@@ -1,4 +1,4 @@
-"""One phase at a time: a branch of the checkout that delivers Cards of one module with one approval."""
+"""One release per checkout, one approval per phase."""
 
 from datetime import datetime
 import json
@@ -10,7 +10,8 @@ import tempfile
 from uuid import uuid4
 
 from . import worktrees
-from .board import add_history, find_card, local, move
+from .board import add_history, cards, find_card, local, move
+from .markdown import card_id
 from .project import bump, settings_path, common_directory, git, load_project
 from .worktrees import records, require_clean, is_ancestor
 from .report import report
@@ -33,26 +34,58 @@ class Phase:
         self.project = project
         self.root = project.root
         self.common = common_directory(self.root)
-        self.file = self.common / "kanban-rememory/phase.json"
+        self.lock = self.common / "kanban-rememory/phase.lock"
 
     @property
     def cancelled(self):
         """Terminal stages besides completion: their phase Cards are skipped at closure."""
         return self.project.frozen - {self.project.workflow["completed"]}
 
-    def state(self):
-        return json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else None
+    def phases(self):
+        for path in sorted(self.lock.parent.glob("phase*.json")):
+            state = json.loads(path.read_text(encoding="utf-8"))
+            if "owner" not in state:  # single-phase state from earlier kits
+                state["owner"] = str(self.checkouts().get(state["branch"], self.common.parent))
+            yield path, state
 
-    def save(self, state, create=False):
+    def checkouts(self):
+        result = {}
+        for field in git(self.root, "worktree", "list", "--porcelain", "-z").split("\0"):
+            if field.startswith("worktree "):
+                root = Path(field[9:])
+            elif field.startswith("branch refs/heads/"):
+                result[field.removeprefix("branch refs/heads/")] = root
+        return result
+
+    def state(self):
+        for path, state in self.phases():
+            if state["owner"] == str(self.root) or any(
+                    e["path"] == str(self.root) for e in state.get("worktrees", {}).values()):
+                self.file = path
+                return state
+        return None
+
+    def overview(self):
+        for _, state in self.phases():
+            root = Path(state["owner"])
+            print(f"{state['branch']} | {state['module']} | {root} | {', '.join(state['cards'])}")
+            try:
+                project = load_project(root)
+                if git(root, "branch", "--show-current") != state["branch"]:
+                    raise ValueError(f"Restore {state['branch']} in {root}.")
+                active = sum(len(cards(project, stage, state["module"])) for stage in project.workflow["active"])
+                status = state["verified"] or "no"
+                if status != "no" and (git(root, "rev-parse", "HEAD") != status or
+                                       not is_ancestor(root, "refs/heads/main", status) or
+                                       git(root, "status", "--porcelain")):
+                    status = "stale"
+                print(f"  WIP: {active}/{project.workflow['wip_limit']} | verified: {status}")
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"  Unavailable: {error}")
+
+    def save(self, state):
         self.file.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(state, indent=2) + "\n"
-        if create:
-            try:
-                with self.file.open("x", encoding="utf-8") as stream:  # one phase at a time
-                    stream.write(text)
-            except FileExistsError:
-                raise ValueError("Another phase is active: run show.") from None
-            return
         descriptor, pending = tempfile.mkstemp(dir=self.file.parent, prefix=".phase-")
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(text)
@@ -68,8 +101,8 @@ class Phase:
         """The active phase, provided HEAD is on its branch."""
         state = self.state()
         if state is None:
-            raise ValueError("No active phase: run start CARD-ID on a dedicated branch.")
-        if state["branch"] != self.branch() or state.get("owner", str(self.root)) != str(self.root):
+            raise ValueError("No phase here. Run show and use its release directory, or start a phase.")
+        if state["branch"] != self.branch() or state["owner"] != str(self.root):
             raise ValueError(f"The active phase runs on {state['branch']}: switch to it to change the records.")
         return state
 
@@ -78,26 +111,42 @@ class Phase:
         state = self.state()
         if state is None:
             return None
-        if state["branch"] != self.branch() or state.get("owner", str(self.root)) != str(self.root):
+        if state["branch"] != self.branch() or state["owner"] != str(self.root):
             return f"switch to {state['branch']}"
         if git(self.root, "status", "--porcelain", "--untracked-files=normal"):
             return "commit the changes"
         waiting = list(worktrees.pending(self.project, state))
         if waiting:
             return "integrate or cancel " + ", ".join(waiting)
+        if not is_ancestor(self.root, "refs/heads/main", "HEAD"):
+            return "merge local main, then run check"
         return ("ask for approval, then publish" if state["verified"] == git(self.root, "rev-parse", "HEAD")
                 else "run check")
 
     def guard_write(self):
-        """During a phase, the records change only on its branch."""
+        """Allow backlog intake on main even when releases are open."""
         if self.state() is not None:
             self.here()
+        elif self.branch() != "main" and any(self.phases()):
+            raise ValueError("Use main for the backlog or run show for the release directory.")
+
+    def guard_owner(self, task_id):
+        for _, other in self.phases():
+            if task_id in other["cards"] and other["owner"] != str(self.root):
+                raise ValueError(f"{task_id} belongs to {other['branch']} in {other['owner']}.")
+        if self.branch() != "main":
+            for name in git(self.root, "ls-tree", "-rz", "--name-only", "refs/heads/main",
+                            "--", f"{self.project.directory}/modules").split("\0"):
+                path = Path(name)
+                if card_id(path) == task_id and path.parent.name in self.project.frozen:
+                    raise ValueError(f"{task_id} is closed on main. Merge main first.")
 
     def guard_move(self, task_id, stage, destination):
         active = self.project.workflow["active"]
         if destination in active and stage not in active:
             raise ValueError(f"Begin a Card with: start {task_id}.")
         self.guard_write()
+        self.guard_owner(task_id)
         state = self.state()
         entry = state and state.get("worktrees", {}).get(task_id)
         if entry and (entry.get("integrated") or destination == self.project.workflow["completed"]):
@@ -112,13 +161,20 @@ class Phase:
         """
         module, _, _ = find_card(self.project, task_id)
         previous = self.state()
+        self.guard_owner(task_id)
         if previous is None:
             if mode is None:
-                raise ValueError("Choose where to work: --main, or --release on a dedicated branch.")
+                raise ValueError("Choose where to work: --main, --release on a dedicated branch, or run show for open phases.")
             branch = self.branch()
             if (branch == "main") != (mode == "main"):
                 raise ValueError("Work on main with --main from main; start a release on a dedicated branch.")
-            state = {"module": module, "cards": [task_id], "branch": branch, "mode": mode,
+            for _, other in self.phases():
+                if mode == "main" or other["branch"] in ("main", branch):
+                    raise ValueError(f"Finish {other['branch']} first. Concurrent phases need separate release branches.")
+            if any(cards(self.project, stage) for stage in self.project.workflow["active"]):
+                raise ValueError("This checkout already contains active Cards. Start the release from main.")
+            self.file = self.lock.with_name(f"phase-{task_id}.json")
+            state = {"owner": str(self.root), "module": module, "cards": [task_id], "branch": branch, "mode": mode,
                      "bump": part,
                      "started": self.project.now().isoformat(timespec="seconds"), "verified": None}
         else:
@@ -128,7 +184,7 @@ class Phase:
             if module != previous["module"]:
                 raise ValueError(f"The phase delivers {previous['module']} Cards; {task_id} belongs to {module}.")
             state = {**previous, "cards": [*previous["cards"], task_id]} if task_id not in previous["cards"] else previous
-        self.save(state, create=previous is None)
+        self.save(state)
         try:
             move(self.project, task_id, self.project.workflow["active"][0], lambda *_: None)
         except (OSError, ValueError):
@@ -156,7 +212,7 @@ class Phase:
 
     def check(self, commands):
         """Keep tests outside the lock. Re-read shared state before recording the result."""
-        with worktrees.locked(self.file):
+        with worktrees.locked(self.lock):
             state, target = self.target()
             token = target["check_id"] = uuid4().hex
             target["verified"] = None
@@ -166,8 +222,15 @@ class Phase:
             branch = self.branch()
             if target is not state:
                 worktrees.check_scope(self.project, state, target, head)
+            else:
+                for stage in self.project.workflow["active"]:
+                    for path in cards(self.project, stage):
+                        if card_id(path) not in state["cards"]:
+                            raise ValueError(f"{card_id(path)} is active outside this phase. Reconcile the board.")
         if target is state and not is_ancestor(self.root, origin_main(self.root), head):
             raise ValueError("Merge origin/main into the phase branch, then check again.")
+        if target is state and not is_ancestor(self.root, "refs/heads/main", head):
+            raise ValueError("Merge local main into the phase branch, then check again.")
         if validate(self.project):
             return 1
         workflows = sorted(path.name for path in (self.root / ".github/workflows").glob("*.y*ml"))
@@ -177,11 +240,13 @@ class Phase:
             code = subprocess.call(command, cwd=self.root)
             if code:
                 return code
-        with worktrees.locked(self.file):
+        with worktrees.locked(self.lock):
             state, target = self.target()
             require_clean(self.root)
             if self.branch() != branch or git(self.root, "rev-parse", "HEAD") != head:
                 raise ValueError("HEAD changed during the check.")
+            if target is state and not is_ancestor(self.root, "refs/heads/main", head):
+                raise ValueError("Local main moved during check. Merge main and check again.")
             if target.pop("check_id", None) != token:
                 raise ValueError("A newer check superseded this one.")
             target["verified"] = head
@@ -227,7 +292,7 @@ class Phase:
         path.write_text(json.dumps({**data, "version": version}, indent=2, ensure_ascii=False) + "\n",
                         encoding="utf-8")
 
-    def publish(self, summary=None, approval=None, notify=None, language="en"):
+    def publish(self, summary=None, approval=None, notify=None, language="en", revision=None):
         """Close the verified Cards, commit, push to origin/main, return to an up-to-date main and end the phase."""
         if any(text is not None and (not text.strip() or "\n" in text or "\r" in text) for text in (summary, approval)):
             raise ValueError("Give --summary and --approval as nonempty single lines.")
@@ -246,7 +311,14 @@ class Phase:
         upstream = origin_main(self.root)
         if not is_ancestor(self.root, upstream, head):
             raise ValueError("origin/main moved: merge it, check again and ask for a new approval.")
+        main = self.checkouts().get("main")
+        if not is_ancestor(self.root, "refs/heads/main", head):
+            raise ValueError("Local main moved: merge it, check again and ask for a new approval.")
+        if main and main != self.root:
+            require_clean(main)
         if head == verified:
+            if (revision or sum(1 for _ in self.phases()) > 1) and revision != verified:
+                raise ValueError(f"Approval for {state['branch']} requires --revision {verified}.")
             if not summary or not approval:
                 raise ValueError("Give --summary and --approval to close the verified revision.")
             closed = self.close(state, head, summary, approval)
@@ -282,18 +354,16 @@ class Phase:
             git(self.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
             if origin_main(self.root) != head:
                 raise ValueError("Could not confirm the publication on origin/main.")
-        git(self.root, "tag", "--force", tag, head)
+        if not known:
+            git(self.root, "tag", tag, head)
         git(self.root, "push", "--quiet", "origin", f"refs/tags/{tag}")
         worktrees.remove_completed(self.root, state)
-        self.file.unlink()
         if state["branch"] != "main":
-            git(self.root, "switch", "--quiet", "main")
-            try:
-                git(self.root, "merge", "--quiet", "--ff-only", head)
-            except subprocess.CalledProcessError:
-                raise ValueError(f"Published {head}, but main does not fast-forward to it: reconcile main, "
-                                 f"then delete {state['branch']}.") from None
-            git(self.root, "branch", "--quiet", "--delete", state["branch"])
+            if main is None:
+                git(self.root, "switch", "--quiet", "main")
+                main = self.root
+            git(main, "merge", "--quiet", "--ff-only", head)
+
         print(f"Published {head} on origin/main as {tag}"
               + "; main is up to date and the phase is over.")
         if alerting:
@@ -303,4 +373,22 @@ class Phase:
                  "--chat-name", notify or self.project.name, "--language", language, "--send"],
                 cwd=self.root, capture_output=True, text=True)
             print((alert.stdout + alert.stderr).strip())
+        self.file.unlink()
+        if state["branch"] != "main":
+            if main != self.root:
+                try:
+                    require_clean(self.root)
+                    if git(self.root, "rev-parse", "HEAD") != head:
+                        raise ValueError("the release revision changed")
+                    if (self.root / ".git").is_file() and not git(
+                            self.root, "ls-files", "--others", "--ignored", "--exclude-standard",
+                            "--", ":(exclude,glob)**/__pycache__/**"):
+                        git(main, "worktree", "remove", str(self.root))
+                    else:
+                        git(self.root, "switch", "--quiet", "--detach", head)
+                        print(f"Kept release checkout at {self.root}.")
+                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                    print(f"Kept release checkout at {self.root}: {error}")
+                    return 0
+            git(main, "branch", "--quiet", "--delete", state["branch"])
         return 0

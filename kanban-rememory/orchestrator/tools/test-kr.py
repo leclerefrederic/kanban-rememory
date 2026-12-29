@@ -100,6 +100,99 @@ class KrTests(unittest.TestCase):
         self.kr(root, "worktree", "CARD-00000001")
         return root / ".worktrees/card-001", root / ".worktrees/card-002"
 
+    def race(self, *commands):
+        script = "import kr, sys; from pathlib import Path; sys.exit(kr.main(root=Path.cwd()))"
+        jobs = [subprocess.Popen([sys.executable, "-c", script, *args], cwd=root,
+                                 env=dict(os.environ, PYTHONPATH=str(Path(__file__).parent.resolve())),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                for root, *args in commands]
+        output = [job.communicate(timeout=30)[0] for job in jobs]
+        return [job.returncode for job in jobs], output
+
+    def test_concurrent_starts(self):
+        for title in ("First", "Second", "Third"):
+            self.kr(self.root, "new", title)
+        self.commit(self.root, "Backlog")
+        a, b = self.base / "a", self.base / "b"
+        for root in (a, b):
+            self.git(self.root, "worktree", "add", "-qb", root.name, root)
+        codes, output = self.race(*[(root, "start", "CARD-00000001", "--release") for root in (a, b)])
+        self.assertEqual(sorted(codes), [0, 1], output)
+        winner, other = (a, b) if codes[0] == 0 else (b, a)
+        self.kr(other, "start", "CARD-00000002", "--release")
+        self.kr(self.root, "move", "CARD-00000001", "cancellation", expected=1)
+        self.assertIn("run show", self.kr(self.root, "check", expected=1).lower())
+        self.assertEqual(self.kr(self.root, "show").count("WIP: 1/1"), 2)
+        self.kr(winner, "start", "CARD-00000003", expected=1)
+        (other / "kanban-rememory.json").write_text("<<<<<<< unresolved")
+        codes, output = self.race((winner, "new", "Extra"), (self.root, "new", "Spec"))
+        self.assertEqual(codes, [0, 0], output)
+        for number in ("00000004", "00000005"):
+            self.assertIn(number, "".join(output))
+
+    def test_five_slots_per_phase(self):
+        self.settings["workflow"]["wip_limit"] = 5
+        (self.root / "kanban-rememory.json").write_text(json.dumps(self.settings))
+        ids = [f"CARD-{i:08d}" for i in range(1, 13)]
+        for task in ids:
+            self.kr(self.root, "new", task)
+        self.commit(self.root, "Backlog")
+        a, b = self.base / "a", self.base / "b"
+        for root, group in ((a, ids[:4]), (b, ids[4:8])):
+            self.git(self.root, "worktree", "add", "-qb", root.name, root)
+            self.kr(root, "start", group[0], "--release")
+            for task in group[1:]:
+                self.kr(root, "start", task)
+        path = self.card(a, ids[0])
+        path.write_text(path.read_text() + "\n- State: blocked\n- Blocker: waiting for input\n")
+        codes, output = self.race((a, "start", ids[8]), (a, "start", ids[9]), (b, "start", ids[10]))
+        self.assertEqual(sorted(codes[:2]), [0, 1], output)
+        self.assertEqual(codes[2], 0, output)
+        for root in (a, b):
+            self.assertEqual(self.kr(root, "show").count("WIP: 5/5"), 2)
+            self.assertIn("WIP limit", self.kr(root, "start", ids[11], expected=1))
+
+    def test_concurrent_publications(self):
+        a, b = self.base / "release a", self.base / "release b"
+        heads = {}
+        for i, root in enumerate((a, b), 1):
+            self.kr(self.root, "new", f"Spec {i}")
+            self.commit(self.root, f"Backlog {i}")
+            self.git(self.root, "worktree", "add", "-qb", f"phase-{i}", root)
+            self.kr(root, "start", f"CARD-{i:08d}", "--release")
+            heads[root] = self.commit(root, f"Start {i}")
+            self.kr(root, "check")
+        publish = ["publish", "--summary", "Delivery", "--approval", "Yes", "--revision"]
+        self.assertIn("Local main moved", self.kr(a, *publish, heads[a], expected=1))
+        self.git(a, "merge", "--no-edit", "main")
+        self.kr(a, "check")
+        heads[a] = self.git(a, "rev-parse", "HEAD")
+        self.assertIn("requires --revision", self.kr(a, *publish, heads[b], expected=1))
+        codes, output = self.race(*[(root, *publish, heads[root]) for root in (a, b)])
+        self.assertEqual(sorted(codes), [0, 1], output)
+        self.assertFalse((a, b)[codes.index(0)].exists())
+        remaining = (a, b)[codes.index(1)]
+        self.assertIn("origin/main moved", output[codes.index(1)])
+        self.assertEqual(self.git(remaining, "rev-parse", "HEAD"), heads[remaining])
+        self.assertEqual(self.git(self.root, "rev-parse", "main"), self.git(self.root, "rev-parse", "v0.1.0"))
+        self.git(remaining, "merge", "--no-edit", "main")
+        self.kr(remaining, "check")
+        self.kr(remaining, *publish, heads[remaining], expected=1)
+        # Simulate interruption after main advanced, before removing the phase record.
+        unlink = Path.unlink
+        def interrupt(path, *args, **kwargs):
+            if path.name.startswith("phase-") and path.suffix == ".json":
+                raise OSError("interrupted")
+            return unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", interrupt):
+            self.assertIn("interrupted", self.kr(remaining, *publish, self.git(remaining, "rev-parse", "HEAD"), expected=1))
+        self.kr(remaining, "publish", "--summary", "Delivery")
+        self.assertEqual(self.git(self.root, "rev-parse", "origin/main"), self.git(self.root, "rev-parse", "v0.2.0"))
+        day, = (self.root / "project/rememory").glob("*.md")
+        self.assertEqual(day.read_text().count("Verified revision:"), 2)
+        self.assertEqual(len(list((self.board("misc") / "completion").glob("*.md"))), 2)
+
     def test_parallel_release(self):
         root = self.root
         first, second = "CARD-00000001", "CARD-00000002"
@@ -386,7 +479,8 @@ class KrTests(unittest.TestCase):
         configuration.write_text("{}")  # configured Telegram: the delivery alert is automatic, so the summary is required
         self.assertIn("alert needs --summary", self.kr(root, "publish", "--approval", "Oui", expected=1))
         configuration.unlink()
-        self.card(root, "CARD-00000001").open("a").write("Note.\n")
+        with self.card(root, "CARD-00000001").open("a") as stream:
+            stream.write("Note.\n")
         self.commit(root, "Note")
         self.assertIn("lacks its closure", self.kr(root, "publish", "--summary", "S", "--approval", "Oui", expected=1))
         self.kr(root, "check")

@@ -40,13 +40,10 @@ def show(project, module=None, phase=None, action=None):
     workflow = project.workflow
     today = project.now().date()
     if phase:
-        verified = phase["verified"] or "no"
-        print(f"Phase: {', '.join(phase['cards'])} ({phase['module']}) on {phase['branch']}, "
-              f"{phase.get('mode', 'release')}; verified: {verified}")
+        print(f"Current phase: {phase['branch']}")
         print(f"Next: {action}")
     else:
-        print("Phase: none")
-    wip = {name: 0 for name in project.modules}
+        print("Phase: none in this checkout")
     for stage in workflow["stages"]:
         paths = cards(project, stage, module)
         if stage in project.frozen:
@@ -61,7 +58,6 @@ def show(project, module=None, phase=None, action=None):
             print(f"  {task_id} | {name} | {heading.removeprefix(task_id).lstrip(' —-')} | "
                   f"{path.relative_to(project.root)}")
             if stage in workflow["active"]:
-                wip[name] += 1
                 started = next((at for at, to in moves(source) if to in workflow["active"]), None)
                 details = [f"age {(today - started.date()).days} days" if started else "age unknown"]
                 for label in ("State", "Blocker"):
@@ -73,12 +69,10 @@ def show(project, module=None, phase=None, action=None):
                 affected = header_value(path.read_text(encoding="utf-8"), "affected_modules")
                 if isinstance(affected, list) and module in affected:
                     print(f"  {card_id(path)} | linked from {MISC} | {path.relative_to(project.root)}")
-    for name in (project.modules if module is None else (module,)):
-        print(f"{name} WIP: {wip[name]}/{workflow['wip_limit']}")
     return 0
 
 
-def new(project, title, module, body=None):
+def new(project, title, module, body=None, other_boards=()):
     title = title.strip()
     if not title or "\n" in title or "\r" in title:
         raise ValueError("The title must be a nonempty single line.")
@@ -91,6 +85,11 @@ def new(project, title, module, body=None):
                 raise ValueError(f"Duplicate {task_id}. Resolve the collision before creating a Card.")
             seen.add(task_id)
             highest = max(highest, int(task_id[5:]))
+    # A conflict in another checkout's settings must not block backlog intake.
+    for directory in other_boards:
+        for path in directory.glob("*/*/*.md"):
+            if task_id := card_id(path):
+                highest = max(highest, int(task_id[5:]))
     if highest >= 99999999:
         raise ValueError("The eight-digit Card range is exhausted.")
     task_id = f"CARD-{highest + 1:08d}"
@@ -131,7 +130,7 @@ def move(project, task_id, destination, guard):
     active = workflow["active"]
     if destination in active and stage not in active and sum(
             len(cards(project, column, module)) for column in active) >= workflow["wip_limit"]:
-        raise ValueError(f"WIP limit reached on {module}. Finish the active Card first.")
+        raise ValueError(f"WIP limit reached in this phase ({module}). Finish the active Card first.")
     text = card.read_text(encoding="utf-8")
     target = local(project.board(module) / destination) / card.name
     with target.open("x", encoding="utf-8") as stream:

@@ -41,9 +41,13 @@ The wording is free; these are examples.
 
 ## Review and approve
 
+While one release waits for approval, you can write specs on `main` or start [another release](../orchestrator/workflow.md#concurrent-releases) in the same clone. Each has a separate working directory, approval and work-in-progress limit. With a limit of five, two releases in the same module can each have five active Cards. A blocked Card still counts. Backlog Cards remain unlimited.
+
+You choose which release publishes first. Publications run one at a time. When `main` advances, the other releases incorporate the changes and need fresh checks and approval before publishing.
+
 For a release, you can ask the Orchestrator to assign independent Cards of one module to different agents. Each gets a local Git worktree. The Orchestrator reviews and integrates verified commits, then presents one combined revision for approval. Sequential work remains the default. Parallel work needs a WIP limit of at least two. See the [parallel release workflow](../orchestrator/workflow.md#optional-parallel-release).
 
-You can also run the tool yourself: `python3 kanban-rememory/orchestrator/tools/kr.py show` lists the boards, the active phase and its next action; `python3 kanban-rememory/orchestrator/tools/kr.py versions` lists the published versions.
+You can also run the tool yourself: `python3 kanban-rememory/orchestrator/tools/kr.py show` lists all phases and shows the current board and next action; `python3 kanban-rememory/orchestrator/tools/kr.py versions` lists the published versions.
 
 Once authorized, the agent implements, runs the relevant automated checks and fixes what it can within scope. It hands control back only when it needs a decision or an action from you, or when the work is done. Before starting, the agent asks whether to work directly on `main` or in a release. Every publication raises the version number and tags it `vX.Y.Z`: a publication on `main` raises the patch (`0.1.0` to `0.1.1`), a release, which groups Cards on one branch, raises the minor (`0.1.7` to `0.2.0`). Tell the agent if you want another step, such as major. Before merging into `main`, it shows you the verified revision, what was checked and anything that merging or pushing triggers, such as a deployment. Then it waits for your explicit approval. A changed revision needs a new approval. If your request already says to merge, for example "do it and merge", that approval covers the verified result and the agent publishes without asking again. It asks again when a check fails or the change goes beyond what you asked. Checks that need you are done on that exact revision, and the agent records your verdict.
 

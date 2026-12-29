@@ -1,4 +1,4 @@
-"""Kanban Rememory: the module boards and one delivery phase at a time."""
+"""Kanban Rememory: the module boards and concurrent release phases."""
 
 import argparse
 from pathlib import Path
@@ -39,7 +39,7 @@ def main(argv=None, root=ROOT):
     argv, commands = split(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    show = sub.add_parser("show", help="the active phase and the boards")
+    show = sub.add_parser("show", help="open phases and the current board")
     show.add_argument("--module")
     sub.add_parser("versions", help="the published release tags, newest first, and the current version")
     sub.add_parser("validate", help="check the records and documents of this checkout")
@@ -65,6 +65,7 @@ def main(argv=None, root=ROOT):
     publish = sub.add_parser("publish", help="after approval: close the Cards, commit, push to origin/main, end the phase")
     publish.add_argument("--summary", help="one line for the journal and the delivery alert")
     publish.add_argument("--approval", help="the user's approval, quoted")
+    publish.add_argument("--revision", help="approved SHA, required for concurrent phases")
     publish.add_argument("--notify", metavar="CHAT", help="chat to return to in the Remy delivery alert (default: the project name)")
     publish.add_argument("--language", choices=("en", "fr"), default="en", help="language of the alert labels")
     args = parser.parse_args(argv)
@@ -74,6 +75,7 @@ def main(argv=None, root=ROOT):
         project = load_project(root)
         phase = Phase(project)
         if args.command == "show":
+            phase.overview()
             state = phase.state()
             if state and state.get("worktrees"):
                 project = worktrees.describe(state)
@@ -98,7 +100,8 @@ def main(argv=None, root=ROOT):
                     raise ValueError(f"Restore the worktree for {args.card} in this repository.")
                 phase = local
             return phase.check(commands)
-        with worktrees.locked(phase.file):
+        body = sys.stdin.read() if args.command == "new" and args.body else None
+        with worktrees.locked(phase.lock):
             if args.command == "worktree":
                 return worktrees.create(phase, args.card)
             if args.command == "integrate":
@@ -107,14 +110,15 @@ def main(argv=None, root=ROOT):
                 print(board.find_card(project, args.card)[2].relative_to(root))
             elif args.command == "new":
                 phase.guard_write()
-                board.new(project, args.title, args.module, sys.stdin.read() if args.body else None)
+                roots = set(phase.checkouts().values()) - {root}
+                board.new(project, args.title, args.module, body, (path / project.directory / "modules" for path in roots))
             elif args.command == "move":
                 board.move(project, args.card, args.stage, phase.guard_move)
             elif args.command == "start":
                 return phase.start(args.card, "main" if args.main else "release" if args.release else None,
                                    args.bump or ("patch" if args.main else "minor"))
             else:
-                return phase.publish(args.summary, args.approval, args.notify, args.language)
+                return phase.publish(args.summary, args.approval, args.notify, args.language, args.revision)
             return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

@@ -6,8 +6,8 @@ The Orchestrator carries each Card from request to verified publication in the c
 
 1. **Records.** DIR is the working folder named by `directory` in `kanban-rememory.json`. Each module has a Kanban in `DIR/modules/<module>/`: one folder per stage, and `resources/<card-id>/` for attachments. A Card is one file with a stable ID, and its folder is its stage. Work without a natural owner, including cross-module work that ships together, goes to `misc` with an `affected_modules` list. `kanban-rememory.json` at the root holds the project settings: modules, workflow and the current release `version`; it names `directory` (DIR below) and may hold `kit`. To add a module, once the user agrees, add its ID to `modules` there and run `validate`. `DIR/rememory/` is the journal, one file per date.
 2. **Intake.** Run `kr show` before creating a Card. Use the path it lists, or run `kr path CARD-ID` when you know the ID but need the current path. Search Card history by keyword only when the request may relate to past work. Reuse an existing Card and its authorization. Take the oldest eligible backlog Card unless one records an agreed priority. Unmet prerequisites keep a Card in backlog.
-3. **Phase.** Execute only in a phase, delivering one or more Cards of one module with one merge approval. One Orchestrator owns the phase. It may assign independent release Cards to separate agents as described below. When a Card starts, ask the user where to work, unless the request already says: **on `main`**, or **in a release**. A release is a branch `<host>/phase-<number>` of the checkout, tagged `vX.Y.Z` when published. Work on `main` commits there directly; its publication is tagged too. Outside a phase, create a Card on `main` and commit it there only when it waits in the backlog; in a release, a Card started at once goes to the new branch uncommitted. During a phase, create Cards only in the phase checkout. `kr` refuses records written elsewhere.
-4. **Capacity.** WIP counts started, unfinished Cards, blocked ones included. A blocked Card stays in its stage with the date, the cause and the condition that clears it.
+3. **Phase.** Execute only in a phase, delivering one or more Cards of one module with one merge approval. One Orchestrator owns the phase. It may assign independent release Cards to separate agents as described below. When a Card starts, ask the user where to work, unless the request already says: **on `main`**, or **in a release**. A release is a branch `<host>/phase-<number>` of the checkout, tagged `vX.Y.Z` when published. Work on `main` commits there directly; its publication is tagged too. Outside a phase, create a Card on `main` and commit it there only when it waits in the backlog; in a release, a Card started at once goes to the new branch uncommitted. Keep shared backlog intake on `main` even during releases. Create phase-specific Cards in their release checkout. Never edit another phase’s Cards in a stale board copy.
+4. **Capacity.** Each phase independently allows up to `workflow.wip_limit` started, unfinished Cards, blocked ones included. Backlog Cards take no slots. A blocked Card stays in its stage with the date, the cause and the condition that clears it.
 5. **Scope.** Apply [the lean principles](../documentation/lean-specifications.md). Ask about ambiguous user-visible behavior instead of inventing it. Record a scope change on the Card before implementing it. Keep suggestions separate. Stop once the criteria are verified.
 6. **History.** Completed and cancelled Cards never change. A correction or a rollback is a successor Card that refers to the original.
 7. **Tests.** Test only what changes. Run `test-kr.py` when `kr.py` or `kanban/` changes, and `test-notifications.py` when `notifications.py` changes. These tests exist only in the kit's source repository: the installed kit does not ship them. Documentation and Card changes need only `validate`, which `check` always runs. Add a test only for behavior that can break something and that nothing covers yet.
@@ -38,15 +38,31 @@ kr start CARD-ID --release [--bump major] # opens the phase on that branch; or: 
 # implement and commit
 kr check [-- <test command>]               # tests only when the change needs them (rule 7)
 # ask the user to approve the verified revision
-kr publish --summary "One line" --approval "The user's words" --language fr [--notify "Chat name"]
+kr publish --revision SHA --summary "One line" --approval "The user's words" --language fr [--notify "Chat name"]
 ```
 
 - **Create.** `--body` reads the whole Card below its title from stdin, so write it complete in one call. Without `--body`, `new` copies the template.
 
-- **Start.** The first Card needs `--main` (on `main`) or `--release` (on a dedicated branch). `--bump patch|minor|major` sets the version step: patch on `main`, minor in a release by default. `start` also refuses a second phase and a full WIP. On `main`, commit each step there; `check` and the approval still come before the push. For a further Card of the phase: `kr move CARD-ID completion`, commit, then `kr start NEXT-ID`.
-- **Check.** `check` needs a clean checkout that contains `origin/main`: merge it first. It runs `validate`, lists the CI workflows of `.github/workflows`, then each command given after its own `--`. It records the verified revision only when everything passes. A failure or a new commit cancels the verification, so run every required check in one call. Run the acceptance cases you can verify. Guide the user through those that need them and record the verdict.
-- **Approval.** Show the user the verified revision, what was checked and what merging or pushing triggers: read the listed workflows, none means nothing runs. The Card stays in Development until the user approves that exact revision. A changed candidate needs a new check and a new approval. An approval already given in the request, such as "do it and merge", covers the candidate once `check` verifies it within the requested scope: publish without asking again and send no merge alert. Ask again when the check fails or the change exceeds the request.
+- **Start.** The first Card needs `--main` (on `main`) or `--release` (on a dedicated branch). `--bump patch|minor|major` sets the version step: patch on `main`, minor in a release by default. `start` refuses a second phase in the same checkout, a Card owned by another phase and a full phase. Direct work on `main` remains exclusive. On `main`, commit each step there; `check` and the approval still come before the push. For a further Card of the phase: `kr move CARD-ID completion`, commit, then `kr start NEXT-ID`.
+- **Check.** `check` needs a clean phase checkout containing both local `main` and `origin/main`. Merge any missing commits first. It runs `validate`, lists the CI workflows of `.github/workflows`, then each command given after its own `--`. It records the verified revision only when everything passes. A failure or a new commit cancels the verification, so run every required check in one call. Run the acceptance cases you can verify. Guide the user through those that need them and record the verdict.
+- **Approval.** Show the user the phase branch, the verified revision, what was checked and what merging or pushing triggers: read the listed workflows, none means nothing runs. The Card stays in Development until the user approves that exact revision. A changed candidate needs a new check and a new approval. An approval already given in the request, such as "do it and merge", covers the candidate once `check` verifies it within the requested scope: publish without asking again and send no merge alert. Ask again when the check fails or the change exceeds the request.
 - **Publish.** `publish` needs the verified revision. It moves the phase Cards to completion, writes the approval on each and the journal milestone with the durations and token totals. It commits them with the candidate's `Co-Authored-By` trailers, pushes to `origin/main` as a fast-forward and ends the phase. It raises `version` in `kanban-rememory.json` in the closing commit, tags that commit `vX.Y.Z` and pushes the tag. A release also fast-forwards `main` and deletes the branch. `publish` refuses a tag that already marks another revision. When a notification service is configured, `publish` then sends the Remy delivery alert itself and needs `--summary`; `--notify` names the chat, the project name by default. After an interruption, rerun `publish`: on an existing closing commit it only publishes. The Card is delivered once publication, and any agreed deployment, is verified. The final message then reminds the user in one line to compact the session with `/compact` or open a new one with `/clear`, to save tokens.
+
+## Concurrent releases
+
+Keep `main` available for specs. Commit backlog Cards there, then create each release from `main` in a separate directory in the same clone. For example, from the main checkout, replace the branch, directory and Card ID as appropriate.
+
+```sh
+git worktree add -b codex/phase-042 ../phase-042 main
+cd ../phase-042
+python3 kanban-rememory/orchestrator/tools/kr.py start CARD-00000042 --release
+```
+
+If the first release already occupies the primary checkout, use `git worktree add ../backlog main` to open the backlog separately. Use the same kit version throughout. Run `kr show` from any checkout to see phase owners, paths, Cards, capacity and verification. The board below the list belongs to the current checkout or its parent release. A backlog copy of a Card owned elsewhere is unavailable.
+
+Each release has its own approval, even in the same module. Pass the approved full SHA to `publish --revision SHA`. Publications run one at a time. Commit any pending backlog edits before publishing. If either main branch moves, merge it into the affected release, resolve conflicts there, rerun `check` and obtain approval for the new SHA. The version step applies to the merged version. Never merge another open phase to catch up.
+
+After publication, return to the main checkout. Clean linked release directories are removed when main is checked out elsewhere. Preserve any reported directories with local work.
 
 ## Optional parallel release
 
@@ -67,7 +83,7 @@ If checkout creation fails after registration, `kr show` lists the missing check
 
 `kr versions` lists the published release tags, newest first, and the current version.
 
-- `kr show` names the active phase and its branch. Before taking it over, confirm that the previous session has stopped, then resume on that branch.
+- `kr show` names all phases and the current one. Before taking it over, confirm that the previous session has stopped, then resume on that branch.
 - When `origin/main` has moved, merge it, check again and ask for approval again.
 - When records disagree, stop the dependent work and report what disagrees.
 

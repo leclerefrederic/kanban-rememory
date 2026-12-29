@@ -13,7 +13,7 @@ Pendant que la phase A attend mon approbation, je peux rédiger une spec, la con
 
 ## Scope and authorization
 
-F autorise la rédaction de la spec. Le développement et la publication restent à autoriser.
+F autorise le développement en release. La publication reste à autoriser.
 
 Chaque phase de release dispose de sa branche, de son worktree et d’un orchestrateur responsable. Elle regroupe les cartes d’un seul module. Plusieurs phases peuvent concerner le même module. Les worktrees de cartes restent utilisables au sein de chaque phase.
 
@@ -39,10 +39,14 @@ Adapter les commandes kr, les contrôles, le workflow et le guide. La coordinati
 
 ## Execution and evidence
 
-À vérifier dans un clone de test avec deux sessions et un dépôt distant local. Couvrir les courses au démarrage et à la publication dans test-kr.py.
+Tests dans test-kr.py avec plusieurs processus Git et un dépôt distant local. Les scénarios couvrent la réservation des cartes, les deux phases à 5/5, la concurrence à la publication, la reprise après mise à jour de main et la conservation des deux livraisons dans le journal.
 
 ## History
+
+- F lance la carte 239 en release.
 
 - F ramène la limite à 5 cartes actives par phase.
 - F fixe la capacité à 10 cartes par phase, y compris pour plusieurs phases du même module.
 - F demande de spécifier plusieurs phases concurrentes dans le même clone, avec approbation et publication propres à chacune, pour pouvoir rédiger des specs sans attendre.
+
+- 2026-12-29T11:14:54+01:00 — Stage moved from `backlog` to `development`.
