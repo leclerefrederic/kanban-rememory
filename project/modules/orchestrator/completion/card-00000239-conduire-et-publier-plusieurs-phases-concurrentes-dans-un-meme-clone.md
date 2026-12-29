@@ -50,3 +50,7 @@ Tests dans test-kr.py avec plusieurs processus Git et un dépôt distant local. 
 - F demande de spécifier plusieurs phases concurrentes dans le même clone, avec approbation et publication propres à chacune, pour pouvoir rédiger des specs sans attendre.
 
 - 2026-12-29T11:14:54+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-29T11:21:34+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-29T11:21:34+01:00 — Merge approved for the verified candidate `1290ba818da7e2277eaaf2381ef616c32622d047`: “Ok, tu peux fusionner et publier la release 0.5.0.”.
