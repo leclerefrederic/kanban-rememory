@@ -19,3 +19,7 @@ Un tag distant existant empêche la clôture. Un refus serveur du seul tag laiss
 ## History
 
 - 2026-12-29T12:44:22+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-29T12:47:48+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-29T12:47:48+01:00 — Merge approved for the verified candidate `ff0b060d7855ad8d32fd5dc0ff46a74447340e96`: “Je valide la fusion et la publication de la v0.9.0.”.
