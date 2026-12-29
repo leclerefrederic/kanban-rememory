@@ -22,3 +22,7 @@ Le test de régression a reproduit la suggestion d’intégration sur un dossier
 - 2026-12-29T12:00:31+01:00 — Stage moved from `backlog` to `development`.
 
 - 2026-12-29 — F demande une release pour les deux premières priorités.
+
+- 2026-12-29T12:06:26+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-29T12:06:26+01:00 — Merge approved for the verified candidate `4e8a358608ab8dcb3736e3fccce1631362ef591b`: “alors oui. Mais on est passé en mode git et tu as créé une carte.”.
