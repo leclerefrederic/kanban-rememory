@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from kanban import board, issues, worktrees
+from kanban.markdown import card_id
 from kanban.phase import Phase
 from kanban.project import git, load_project
 from kanban.validation import validate
@@ -35,13 +36,44 @@ def split(argv):
     return argv[:index], [command for command in commands if command]
 
 
+def suggest(phase):
+    project = phase.project
+    if project.backlog == "github":
+        for issue, reserved in issues.backlog(project.root):
+            if not reserved:
+                return issue
+    else:
+        taken = {task for _, state in phase.phases() for task in state["cards"]}
+        for path in board.cards(project, project.workflow["stages"][0]):
+            if card_id(path) not in taken and not board.card_blocker(path):
+                return f"{card_id(path)} | {path.relative_to(project.root)}"
+    return "no available backlog item"
+
+
+def doctor(project):
+    failed = validate(project)
+    for name, args in (("main", ["show-ref", "--verify", "--quiet", "refs/heads/main"]),
+                       ("origin/main", ["ls-remote", "--exit-code", "origin", "refs/heads/main"])):
+        result = subprocess.run(["git", *args], cwd=project.root, capture_output=True)
+        if result.returncode:
+            print(f"Cannot read {name}. Check the branch and repository access.")
+            failed = 1
+        else:
+            print(f"{name}: OK")
+    if project.backlog == "github":
+        next(issues.backlog(project.root), None)
+        print("GitHub backlog: readable")
+    return failed
+
+
 def main(argv=None, root=ROOT):
     argv, commands = split(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     show = sub.add_parser("show", help="open phases and the current board")
     show.add_argument("--module")
-    sub.add_parser("resume", help="read the current phase and Card decisions without changing them")
+    sub.add_parser("resume", help="read the current phase or suggest the next backlog item")
+    sub.add_parser("doctor", help="check the project, main branches and configured backlog access")
     sub.add_parser("versions", help="the published release tags, newest first, and the current version")
     sub.add_parser("validate", help="check the records and documents of this checkout")
     path = sub.add_parser("path", help="the current file of a Card")
@@ -77,6 +109,8 @@ def main(argv=None, root=ROOT):
         parser.error("Only check takes commands after --.")
     try:
         project = load_project(root)
+        if args.command == "doctor":
+            return doctor(project)
         phase = Phase(project)
         if args.command in ("show", "resume"):
             phase.overview()
@@ -88,6 +122,7 @@ def main(argv=None, root=ROOT):
             if args.command == "resume":
                 if not state:
                     print("Phase: none in this checkout")
+                    print(f"Next: {suggest(phase)}")
                     return 0
                 print(f"Current phase: {state['branch']} | HEAD: {git(project.root, 'rev-parse', 'HEAD')}")
                 print(f"Last verified revision: {state['verified'] or 'unknown'}")
@@ -96,7 +131,17 @@ def main(argv=None, root=ROOT):
                 return 0
             if args.module:
                 project.board(args.module)
-            return board.show(project, args.module, state, phase.next_action())
+            board.show(project, args.module, state, phase.next_action())
+            if project.backlog == "github" and not args.module:
+                try:
+                    rows = list(issues.backlog(root))
+                except ValueError as error:
+                    print(error, file=sys.stderr)
+                else:
+                    print(f"GitHub backlog: {len(rows)} open")
+                    for issue, reserved in rows:
+                        print("  " + issue + (" | reserved" if reserved else ""))
+            return 0
         if args.command == "versions":
             print(f"Current version: {project.version}")
             print(git(root, "for-each-ref", "--sort=-version:refname", "--format=%(refname:short) | %(creatordate:short) | "

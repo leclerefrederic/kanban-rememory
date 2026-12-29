@@ -51,7 +51,11 @@ You can also run the tool yourself: `python3 kanban-rememory/orchestrator/tools/
 
 Once authorized, the agent implements, runs the relevant automated checks and fixes what it can within scope. It hands control back only when it needs a decision or an action from you, or when the work is done. Before starting, the agent asks whether to work directly on `main` or in a release. Every publication raises the version number and tags it `vX.Y.Z`: a publication on `main` raises the patch (`0.1.0` to `0.1.1`), a release, which groups Cards on one branch, raises the minor (`0.1.7` to `0.2.0`). Tell the agent if you want another step, such as major. Before merging into `main`, it shows you the verified revision, what was checked and anything that merging or pushing triggers, such as a deployment. Then it waits for your explicit approval. A changed revision needs a new approval. If your request already says to merge, for example "do it and merge", that approval covers the verified result and the agent publishes without asking again. It asks again when a check fails or the change goes beyond what you asked. Checks that need you are done on that exact revision, and the agent records your verdict.
 
+Run `kr doctor` before starting to validate settings, boards and documents and check local `main`, remote `origin/main` and GitHub backlog access when configured. It exits with a nonzero status on failure. It checks read access only and makes no repairs.
+
 ## Resume work
+
+Without a local phase, `kr resume` suggests the oldest available item in the configured backlog. It skips local Cards marked waiting or blocked and those owned by other phases. In GitHub mode it skips issues with a reservation label. Check priorities and prerequisites before starting. The suggestion reserves nothing.
 
 After an interruption, a change of agent or a break, ask:
 
@@ -89,6 +93,8 @@ Edit the `notifications` entry alongside the other repository settings. Set both
 ## GitHub Issues
 
 The default `"backlog": "local"` keeps the backlog in Git. For a GitHub.com project, set `"backlog": "github"` in `kanban-rememory.json`. Use a GitHub SSH or HTTPS `origin` and an authenticated GitHub CLI (`gh`) with permission to manage issues and labels. Keep current specifications in the issue title and body. Drafting, discussing and prioritizing issues requires no change to main or an open release.
+
+In GitHub mode, `kr show` lists open issues oldest first and marks reservations. If GitHub is unavailable, the local board still appears with a warning. A module filter shows only the local board because issues receive a module at intake.
 
 Ask the agent to start issue #42. In a release checkout, for example, it runs `kr start --issue 42 --module misc --release`. KR reserves the open issue by creating the unique repository label `kr-reserved-42` and attaches it to the issue. Leave these labels to KR. A second agent cannot create the same reservation. The new Card links to the issue and captures its title and body at intake. The Card now governs scope. Explicitly record any agreed changes there. Editing the issue alone never updates the Card. You can still start a direct Card with `kr new` and `kr start`.
 

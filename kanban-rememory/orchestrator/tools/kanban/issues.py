@@ -31,6 +31,28 @@ def api(root, repo, method, path, **fields):
         return json.loads(result.stdout)
 
 
+def backlog(root):
+    """Read open issues oldest first. GitHub counts pull requests in each page."""
+    try:
+        repo = repository(root)
+        page = 1
+        while True:
+            path = f"issues?state=open&sort=created&direction=asc&per_page=100&page={page}"
+            rows = api(root, repo, "GET", path)
+            for row in rows:
+                if "pull_request" in row:
+                    continue
+                number = row["number"]
+                reserved = any(label["name"] == f"kr-reserved-{number}" for label in row["labels"])
+                title = "".join(c if c.isprintable() else " " for c in row["title"])
+                yield f"#{number} | {title}", reserved
+            if len(rows) < 100:
+                return
+            page += 1
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"GitHub backlog unavailable. Check origin and gh access: {error}") from error
+
+
 def release(root, repo, number):
     try:
         api(root, repo, "DELETE", f"labels/kr-reserved-{number}")

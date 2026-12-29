@@ -152,6 +152,38 @@ class KrTests(unittest.TestCase):
         self.assertIn("differs", output.getvalue())
         self.assertFalse((self.root / "unexpected").exists())
 
+    def test_read_github_backlog(self):
+        root = self.root
+        (root / "kanban-rememory.json").write_text(json.dumps(dict(self.settings, backlog="github")))
+        first = [dict(pull_request={})] * 99 + [dict(number=2, title="Taken", labels=[dict(name="kr-reserved-2")])]
+        second = [dict(number=3, title="Available", labels=[])]
+        with mock.patch("kanban.issues.repository", return_value="test/fixture"), mock.patch("kanban.issues.api") as api:
+            api.side_effect = [first, second, first, second, []]
+            show = self.kr(root, "show")
+            self.assertIn("2 open", show)
+            self.assertIn("#2 | Taken | reserved", show)
+            self.assertIn("Next: #3 | Available", self.kr(root, "resume"))
+            self.assertIn("readable", self.kr(root, "doctor"))
+            self.assertTrue(all(call.args[2] == "GET" for call in api.call_args_list))
+            self.assertIn("page=2", api.call_args_list[1].args[3])
+            api.side_effect = ValueError("offline")
+            show = self.kr(root, "show")
+            self.assertIn("development", show)
+            self.assertIn("unavailable", show)
+            for command in ("doctor", "resume"):
+                self.assertIn("offline", self.kr(root, command, expected=1))
+
+    def test_doctor_and_local_suggestion(self):
+        root = self.root
+        self.assertIn("origin/main: OK", self.kr(root, "doctor"))
+        self.kr(root, "new", "Blocked", "--body", stdin="- State: blocked")
+        self.assertIn("no available", self.kr(root, "resume"))
+        self.kr(root, "new", "Ready")
+        self.kr(root, "new", "Later")
+        self.assertIn("Next: CARD-00000002", self.kr(root, "resume"))
+        self.git(root, "remote", "remove", "origin")
+        self.assertIn("Cannot read origin/main", self.kr(root, "doctor", expected=1))
+
     def test_github_issue_lifecycle(self):
         root = self.root
         start = ["start", "--issue", "42", "--module", "a"]
@@ -228,6 +260,7 @@ class KrTests(unittest.TestCase):
             self.kr(root, "start", group[0], "--release")
             for task in group[1:]:
                 self.kr(root, "start", task)
+        self.assertIn(f"Next: {ids[8]}", self.kr(self.root, "resume"))
         path = self.card(a, ids[0])
         path.write_text(path.read_text() + "\n- State: blocked\n- Blocker: waiting for input\n")
         codes, output = self.race((a, "start", ids[8]), (a, "start", ids[9]), (b, "start", ids[10]))
