@@ -1,0 +1,43 @@
+---
+id: "CARD-00000239"
+module: "orchestrator"
+---
+
+# CARD-00000239 — Conduire et publier plusieurs phases concurrentes dans un même clone
+
+- Dependencies: Aucune. Prolonge CARD-00000234, CARD-00000235 et CARD-00000238.
+
+## Expected outcome
+
+Pendant que la phase A attend mon approbation, je peux rédiger une spec, la conserver au backlog ou la faire avancer dans une phase B du même clone. Je peux publier B avant A sans embarquer le travail en attente ni changer de branche dans le dossier de A.
+
+## Scope and authorization
+
+F autorise la rédaction de la spec. Le développement et la publication restent à autoriser.
+
+Chaque phase de release dispose de sa branche, de son worktree et d’un orchestrateur responsable. Elle regroupe les cartes d’un seul module. Plusieurs phases peuvent concerner le même module. Les worktrees de cartes restent utilisables au sein de chaque phase.
+
+Le backlog reste accessible depuis main pendant les releases. Rédiger et enregistrer une spec au backlog ne démarre aucune phase et ne consomme aucune place de WIP. Le travail directement sur main conserve son fonctionnement actuel. Les garanties de publication indépendante visent les phases de release.
+
+Adapter les commandes kr, les contrôles, le workflow et le guide. La coordination se limite à un clone.
+
+## Acceptance criteria
+
+- Avec A en attente d’approbation, créer et committer une spec sur main puis démarrer B depuis cette spec laisse intacts la branche, les fichiers et le candidat de A. La spec peut aussi rester au backlog, même à capacité pleine.
+- Depuis chaque dossier, kr show distingue les phases ouvertes, leur module, branche, chemin, cartes et état de vérification. Il indique la phase courante. Une commande qui exige une phase sans pouvoir l’identifier échoue sans écrire et indique où la lancer.
+- Deux créations simultanées produisent des identifiants de carte distincts. Deux démarrages visant la même carte ne donnent qu’un propriétaire. Les copies d’une carte dans les autres branches ne permettent ni de la reprendre ni de la compter deux fois.
+- Avec neuf cartes actives sur une limite de dix dans un module, deux démarrages simultanés dans des phases différentes n’en acceptent qu’un. Les cartes bloquées comptent. Un autre module conserve sa capacité.
+- Vérifier une carte, l’intégrer, modifier un candidat ou échouer à un contrôle dans B ne change pas les résultats de A. Chaque demande d’approbation identifie la phase et la révision vérifiée. L’accord donné pour A ne permet jamais de publier B.
+- Si A et B tentent de publier ensemble, une seule publication avance à la fois. La seconde attend ou signale qu’il faut réessayer, sans écraser main ni réserver le même tag. Toute avance de main local ou distant doit être intégrée avant publication, y compris les specs du backlog.
+- Publier B en premier livre uniquement ses changements et ses cartes en plus du contenu de main, avec son approbation, son entrée de journal, son tag et son éventuelle notification. Seuls les worktrees de B devenus inutiles et propres sont retirés. A reste accessible avec ses modifications locales.
+- Après publication de B, A ne peut plus publier son ancien candidat. Intégrer le nouveau main, recalculer la version selon le bump de A, revérifier et obtenir un nouvel accord permet de publier A. Les deux livraisons restent présentes dans le journal, même le même jour, avec deux tags distincts.
+- En cas de conflit à la synchronisation, seule la phase concernée reste en attente de résolution. Une interruption après la mise à jour de main permet de reprendre la clôture sans doubler la version, le journal ou une notification déjà confirmée.
+- Une phase unique déjà ouverte reste récupérable. Les parcours existants sur main, en release simple et en release avec plusieurs worktrees de cartes restent utilisables.
+
+## Execution and evidence
+
+À vérifier dans un clone de test avec deux sessions et un dépôt distant local. Couvrir les courses au démarrage et à la publication dans test-kr.py.
+
+## History
+
+- F demande de spécifier plusieurs phases concurrentes dans le même clone, avec approbation et publication propres à chacune, pour pouvoir rédiger des specs sans attendre.
