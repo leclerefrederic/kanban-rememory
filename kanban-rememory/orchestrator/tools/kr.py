@@ -60,6 +60,17 @@ def doctor(project):
             failed = 1
         else:
             print(f"{name}: OK")
+    if not failed:
+        probe = subprocess.run(["git", "push", "--dry-run", "--no-verify", "--atomic", "origin",
+                                "HEAD:refs/heads/main"], cwd=project.root, capture_output=True)
+        if probe.returncode:
+            if any(term in probe.stderr.lower() for term in (b"403", b"denied", b"authentication failed")):
+                print("Git push access denied. Check the Git account and its write permissions on origin.")
+            else:
+                print("Git push dry run failed. Check write access, atomic push support and main history.")
+            failed = 1
+        else:
+            print("Git push dry run: OK (server rules can still reject a real push)")
     if project.backlog == "github":
         next(issues.backlog(project.root), None)
         print("GitHub backlog: readable")

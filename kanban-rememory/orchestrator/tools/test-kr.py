@@ -175,7 +175,9 @@ class KrTests(unittest.TestCase):
 
     def test_doctor_and_local_suggestion(self):
         root = self.root
-        self.assertIn("origin/main: OK", self.kr(root, "doctor"))
+        self.assertIn("Git push dry run: OK", self.kr(root, "doctor"))
+        self.git(root, "remote", "set-url", "--push", "origin", self.base / "missing.git")
+        self.assertIn("Git push dry run failed", self.kr(root, "doctor", expected=1))
         self.kr(root, "new", "Blocked", "--body", stdin="- State: blocked")
         self.assertIn("no available", self.kr(root, "resume"))
         self.kr(root, "new", "Ready")
@@ -500,6 +502,20 @@ class KrTests(unittest.TestCase):
             self.assertIn(finding, output)
         self.assertNotIn("gone.md", output)  # completed Cards keep the links of their time
 
+    def test_remote_tag_stops_publication_before_closure(self):
+        root = self.root
+        self.kr(root, "new", "Conflict")
+        self.kr(root, "start", "CARD-00000001", "--main")
+        candidate = self.commit(root, "Ready")
+        self.kr(root, "check")
+        upstream = self.git(root, "rev-parse", "origin/main")
+        self.git(self.base / "origin.git", "tag", "v0.0.1", upstream)
+        output = self.kr(root, "publish", "--summary", "Ready", "--approval", "Yes", expected=1)
+        self.assertIn("Remote tag v0.0.1", output)
+        self.assertEqual(self.git(root, "rev-parse", "HEAD"), candidate)
+        self.assertEqual(self.git(root, "status", "--porcelain"), "")
+        self.assertEqual(self.git(self.base / "origin.git", "rev-parse", "main"), upstream)
+
     def test_phase_from_start_to_publish(self):
         for title, module in (("Alpha", "a"), ("Beta", "a"), ("Other", "b"), ("Dropped", "a")):
             self.kr(self.root, "new", title, "--module", module)
@@ -539,10 +555,11 @@ class KrTests(unittest.TestCase):
         self.commit(root, "Change after approval")
         self.assertIn("only Cards and the journal: src.txt", self.kr(root, "publish", expected=1))
         self.git(root, "reset", "-q", "--hard", candidate)
-        hook = self.base / "origin.git/hooks/pre-receive"
-        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook = self.base / "origin.git/hooks/update"
+        hook.write_text('#!/bin/sh\n[ "$1" != refs/tags/v0.1.0 ]\n')
         hook.chmod(0o755)
         self.kr(root, "publish", "--summary", "Alpha and Beta.", "--approval", "Oui, fusionne", expected=1)
+        self.assertEqual(self.git(self.base / "origin.git", "rev-parse", "main"), moved)
         hook.unlink()  # the push failed after the closing commit: publishing again must not close twice
         closing = self.git(root, "rev-parse", "HEAD")
         self.assertIn("Co-Authored-By: Fixture Agent <agent@example.invalid>", self.git(root, "log", "-1", "--format=%B"))

@@ -2,7 +2,7 @@
 
 Installing is approved work: a copied file is not permission to execute product work.
 
-User: put this file and `kanban-rememory-kit-<version>.zip` in the root of your repository, which is on `main` with a clean checkout. Open your agent there and tell it: `Follow INSTALL.md.` The user guide is `kanban-rememory/documentation/guide.md#start-a-project` in the kit.
+User: put this file and `kanban-rememory-kit-latest.zip` (or a versioned kit ZIP) in the root of your repository, which is on `main` with a clean checkout. Open your agent there and tell it: `Follow INSTALL.md.` The user guide is `kanban-rememory/documentation/guide.md#start-a-project` in the kit.
 
 ## Instructions
 

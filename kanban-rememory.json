@@ -32,6 +32,9 @@
     }
   },
   "version": "0.8.0",
+  "hooks": {
+    "post_publish": ["python3", "dist/build-kit.py", "--publish"]
+  },
   "notifications": {
     "slack": {
       "configured": true,

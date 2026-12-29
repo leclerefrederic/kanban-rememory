@@ -64,7 +64,7 @@ You'll need:
 
 - **Git** and **Python 3.9 or later**.
 - An existing repository on **`main`**, with a clean checkout.
-- A remote named **`origin`**, with a **`main` branch you can read and push to**.
+- A remote named **`origin`** that supports atomic pushes, with a **`main` branch you can read and push to**.
 - A repository-aware agent such as **Codex or Claude Code**.
 
 The installer checks these prerequisites. It does not create the repository, branch or remote for you.
@@ -74,7 +74,7 @@ The installer checks these prerequisites. It does not create the repository, bra
 Download these files from this repository and put them **at the root of the repo you want to equip**:
 
 - [**INSTALL.md**](dist/INSTALL.md) — the procedure your agent follows. Save the file contents as `INSTALL.md`.
-- [**kanban-rememory-kit-0.3.0.zip**](dist/kanban-rememory-kit-0.3.0.zip) — the installation kit.
+- [**kanban-rememory-kit-latest.zip**](https://github.com/leclerefrederic/kanban-rememory/releases/latest/download/kanban-rememory-kit-latest.zip) — the installation kit.
 
 Your target repository should look like this:
 
@@ -82,7 +82,7 @@ Your target repository should look like this:
 your-repo/
 ├── .git/
 ├── INSTALL.md
-├── kanban-rememory-kit-0.3.0.zip
+├── kanban-rememory-kit-latest.zip
 └── … your existing project files
 ```
 

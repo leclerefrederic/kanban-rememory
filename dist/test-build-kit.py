@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+from unittest import mock
 import shutil
 from pathlib import Path
 import subprocess
@@ -27,6 +29,23 @@ class BuildKitTests(unittest.TestCase):
             for args in (["init", "-q", "-b", "main"], ["add", "-A"],
                          ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "kit"]):
                 subprocess.check_call(["git", *args], cwd=root)
+            sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            subprocess.check_call(["git", "tag", "v1.2.3"], cwd=root)
+            run = subprocess.check_call
+
+            def publish(command, cwd):
+                if command[0] != "gh":
+                    return run(command, cwd=cwd)
+                self.assertEqual(command[:4], ["gh", "release", "create", "v1.2.3"])
+                self.assertIn("--verify-tag", command)
+                self.assertEqual(Path(command[4]).name, "kanban-rememory-kit-latest.zip")
+                with zipfile.ZipFile(command[4]) as kit:
+                    self.assertEqual(kit.read("kanban-rememory-kit-1.2.3/kanban-rememory/VERSION"), b"1.2.3\n")
+
+            with mock.patch.dict(os.environ, KR_SHA=sha, KR_VERSION="1.2.3"), mock.patch(
+                    "subprocess.check_call", side_effect=publish) as calls:
+                build_kit.main(["--publish"], root)
+                self.assertEqual(calls.call_args.args[0][0], "gh")
             archive = build_kit.build(root)
             self.assertEqual(archive, root / "dist/kanban-rememory-kit-1.2.3.zip")
             with zipfile.ZipFile(archive) as kit:

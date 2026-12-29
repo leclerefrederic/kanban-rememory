@@ -353,8 +353,14 @@ class Phase:
                 raise ValueError(f"Approval for {state['branch']} requires --revision {verified}.")
             if not summary or not approval:
                 raise ValueError("Give --summary and --approval to close the verified revision.")
+            version = bump(self.project.version, state.get("bump", "patch"))
+            ref = f"refs/tags/v{version}"
+            if git(self.root, "ls-remote", "--refs", "origin", ref):
+                raise ValueError(f"Remote tag v{version} already exists. Resolve the version conflict before publishing.")
+            if git(self.root, "tag", "--list", f"v{version}"):
+                raise ValueError(f"Local tag v{version} already exists. Resolve the version conflict before publishing.")
             closed = self.close(state, head, summary, approval)
-            self.write_version(bump(self.project.version, state.get("bump", "patch")))
+            self.write_version(version)
             git(self.root, "add", "--all", "--", *records(self.root), settings_path(self.root).as_posix())
             # The closing commit keeps the authorship trailers of the verified candidate.
             trailers = git(self.root, "log", "-1", "--format=%(trailers:key=Co-Authored-By)")
@@ -388,13 +394,16 @@ class Phase:
                                capture_output=True, text=True).stdout.strip()  # the closing commit's version names the publication
         if known and known != head:
             raise ValueError(f"Tag {tag} already marks another revision: fix version in kanban-rememory.json.")
-        if upstream != head:
-            git(self.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-            if origin_main(self.root) != head:
-                raise ValueError("Could not confirm the publication on origin/main.")
+        ref = f"refs/tags/{tag}"
+        remote = git(self.root, "ls-remote", "--refs", "origin", ref)
+        if remote and remote.split()[0] != head:
+            raise ValueError(f"Remote tag {tag} already marks another revision.")
+        if upstream != head or not remote:
+            git(self.root, "push", "--quiet", "--atomic", "origin", "HEAD:refs/heads/main", f"HEAD:{ref}")
+            if origin_main(self.root) != head or git(self.root, "ls-remote", "--refs", "origin", ref) != f"{head}\t{ref}":
+                raise ValueError(f"Could not confirm origin/main and {tag}.")
         if not known:
             git(self.root, "tag", tag, head)
-        git(self.root, "push", "--quiet", "origin", f"refs/tags/{tag}")
         worktrees.remove_completed(self.root, state)
         if state["branch"] != "main":
             if main is None:
