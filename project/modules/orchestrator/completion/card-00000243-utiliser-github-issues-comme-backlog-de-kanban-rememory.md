@@ -21,3 +21,7 @@ GitHub [#1](https://github.com/leclerefrederic/kanban-rememory/issues/1)
 ## History
 
 - 2026-12-29T11:58:27+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-29T11:58:58+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-29T11:58:58+01:00 — Merge approved for the verified candidate `3d1cd750d754b300ef3d87c9da266cc5af13aa06`: “Ok, je valide. Publie la v0.6.1 sur main et vérifie que l’issue #1 est bien clôturée automatiquement.”.
