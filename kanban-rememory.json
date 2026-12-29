@@ -1,6 +1,7 @@
 {
   "name": "Kanban Rememory",
   "directory": "project",
+  "backlog": "github",
   "modules": [
     "misc",
     "notifications",
