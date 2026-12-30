@@ -1,7 +1,9 @@
 """One release per checkout, one approval per phase."""
 
 from datetime import datetime
+from hashlib import sha256
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -51,6 +53,10 @@ class Phase:
         self.project = project
         self.root = project.root
         self.common = common_directory(self.root)
+        identity = next((os.environ[key].strip() for key in
+                         ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "KR_SESSION_ID")
+                         if os.environ.get(key, "").strip()), None)
+        self.session = sha256(identity.encode()).hexdigest()[:24] if identity else None
         self.lock = self.common / "kanban-rememory/phase.lock"
 
     @property
@@ -82,12 +88,41 @@ class Phase:
                 return state
         return None
 
+    @staticmethod
+    def generation(state):
+        return f"{state['cards'][0]}-{len(state.get('transfers', []))}"
+
+    def owns(self, state):
+        return bool(self.session and self.session == state.get("session"))
+
+    def transfer(self, expected, to, approval):
+        state = self.here(recover=approval is not None)
+        if expected != self.generation(state):
+            raise ValueError("Phase ownership changed. Run show again.")
+        if approval is not None:
+            if not approval.strip() or len(approval.splitlines()) != 1:
+                raise ValueError("Give explicit user approval for recovery.")
+            to = self.session
+        if not to or not re.fullmatch("[0-9a-f]{24}", to) or to == state.get("session"):
+            raise ValueError("Use a different session fingerprint from show. Set KR_SESSION_ID if unidentified.")
+        state.setdefault("transfers", []).append({
+            "at": self.project.now().isoformat(timespec="seconds"), "from": state.get("session"),
+            "to": to, "recovery_approval": approval})
+        state["session"] = to
+        state.pop("check_id", None)
+        self.save(state)
+        print(f"Transferred {state['branch']} to {to}.")
+        return 0
+
     def overview(self):
+        print(f"Current session: {self.session or 'unknown (set KR_SESSION_ID)'}")
         for pending in sorted(self.lock.parent.glob("production-v*.json")):
             print(f"Awaiting production confirmation: {pending.stem.removeprefix('production-')}")
         for _, state in self.phases():
             root = Path(state["owner"])
             print(f"{state['branch']} | {state['module']} | {root} | {', '.join(state['cards'])}")
+            status = "yours" if self.owns(state) else "occupied — stop and request transfer"
+            print(f"Session: {state.get('session') or 'unknown'} | {status} | transfer {self.generation(state)}")
             try:
                 project = load_project(root)
                 if git(root, "branch", "--show-current") != state["branch"]:
@@ -116,13 +151,15 @@ class Phase:
         except subprocess.CalledProcessError:
             raise ValueError("Check out the phase branch: HEAD is detached.") from None
 
-    def here(self):
+    def here(self, *, recover=False):
         """The active phase, provided HEAD is on its branch."""
         state = self.state()
         if state is None:
             raise ValueError("No phase here. Run show and use its release directory, or start a phase.")
         if state["branch"] != self.branch() or state["owner"] != str(self.root):
             raise ValueError(f"The active phase runs on {state['branch']}: switch to it to change the records.")
+        if not recover and not self.owns(state):
+            raise ValueError("Phase occupied. Stop and request transfer. Run show for session details.")
         return state
 
     def next_action(self):
@@ -132,6 +169,8 @@ class Phase:
             return None
         if state["branch"] != self.branch() or state["owner"] != str(self.root):
             return f"switch to {state['branch']}"
+        if not self.owns(state):
+            return "stop and request transfer"
         for stage in self.project.workflow["active"]:
             for path in cards(self.project, stage):
                 card = card_id(path)
@@ -207,7 +246,7 @@ class Phase:
                 raise ValueError("This checkout already contains active Cards. Start the release from main.")
             self.file = self.lock.with_name(f"phase-{task_id}.json")
             state = {"owner": str(self.root), "module": module, "cards": [task_id], "branch": branch, "mode": mode,
-                     "bump": part,
+                     "bump": part, "session": self.session,
                      "started": self.project.now().isoformat(timespec="seconds"), "verified": None}
         else:
             if mode is not None:
@@ -454,6 +493,9 @@ class Phase:
             self.file = self.lock.parent / f"production-{tag}.json"
             self.save({"head": head, "issues": pending})
             print(f"Issues remain open. After approved deployment: kr confirm-production {tag} --approval ... --evidence ...")
+        if state.get("transfers"):
+            self.file = self.lock.parent / f"transfers-{tag}.json"
+            self.save(state["transfers"])
         phase_file.unlink()
         if state["branch"] != "main":
             try:

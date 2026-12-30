@@ -31,7 +31,7 @@ class KrTests(unittest.TestCase):
         self.base = Path(directory.name).resolve()
         # Never read the real session logs, never reach the real Telegram configuration.
         environment = {name: str(self.base / name) for name in ("KR_CLAUDE_HOME", "KR_CODEX_HOME", "HOME", "LOCALAPPDATA")}
-        environment.update(GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+        environment.update(CODEX_THREAD_ID="A", GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
                            GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
@@ -108,6 +108,42 @@ class KrTests(unittest.TestCase):
                 for root, *args in commands]
         output = [job.communicate(timeout=30)[0] for job in jobs]
         return [job.returncode for job in jobs], output
+
+    def test_phase_sessions(self):
+        root = self.root
+        card = "CARD-00000001"
+        self.kr(root, "new", "Spec")
+        self.kr(root, "start", card, "--main")
+        record = root / ".git/kanban-rememory/phase-CARD-00000001.json"
+        original = record.read_bytes()
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID="B"):
+            shown = self.kr(root, "show")
+            self.assertIn("occupied", shown)
+            recipient = shown.splitlines()[0].split()[-1]
+            for command in [("resume",), ("new", "Other"), ("start", "--issue", "2"),
+                            ("move", card, "cancellation"), ("check",), ("publish",),
+                            ("transfer", card + "-0", "--to", recipient)]:
+                self.assertIn("occupied", self.kr(root, *command, expected=1))
+            self.assertEqual(original, record.read_bytes())
+        self.kr(root, "transfer", card + "-0", "--to", recipient)
+        self.kr(root, "resume", expected=1)
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID="B"):
+            self.kr(root, "resume")
+            self.kr(root, "new", "Other")
+        state = json.loads(original)
+        del state["session"]
+        record.write_text(json.dumps(state))
+        self.kr(root, "resume", expected=1)
+        self.kr(root, "transfer", card + "-0", "--recover", " ", expected=1)
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID="", CODEX_SESSION_ID="",
+                             CLAUDE_CODE_SESSION_ID="", KR_SESSION_ID=""):
+            self.kr(root, "transfer", card + "-0", "--recover", "Approved", expected=1)
+        self.kr(root, "transfer", card + "-0", "--recover", "Approved")
+        codes, output = self.race(*[(root, "transfer", card + "-1", "--to", key * 24) for key in "bc"])
+        self.assertEqual(sorted(codes), [0, 1], output)
+        history = json.loads(record.read_text())["transfers"]
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["recovery_approval"], "Approved")
 
     def test_post_publish_release_and_main(self):
         root = self.root
@@ -249,7 +285,10 @@ class KrTests(unittest.TestCase):
         codes, output = self.race(*[(root, "start", "CARD-00000001", "--release") for root in (a, b)])
         self.assertEqual(sorted(codes), [0, 1], output)
         winner, other = (a, b) if codes[0] == 0 else (b, a)
-        self.kr(other, "start", "CARD-00000002", "--release")
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID="B"):
+            self.kr(other, "start", "CARD-00000002", "--release")
+            self.kr(other, "resume")
+            self.kr(winner, "resume", expected=1)
         self.kr(self.root, "move", "CARD-00000001", "cancellation", expected=1)
         self.assertIn("run show", self.kr(self.root, "check", expected=1).lower())
         self.assertEqual(self.kr(self.root, "show").count("WIP: 1/1"), 2)
@@ -341,7 +380,8 @@ class KrTests(unittest.TestCase):
             (path / path.name).write_text("feature")
             self.commit(path, "Implement")
         # A second agent checks while the first is running its commands.
-        self.kr(a, "check", "--", sys.executable, str(b / "kanban-rememory/orchestrator/tools/kr.py"), "check")
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID="delegate"):
+            self.kr(a, "check", "--", sys.executable, str(b / "kanban-rememory/orchestrator/tools/kr.py"), "check")
         self.assertEqual(self.kr(root, "show").count("| verified "), 2)
         (a / "extra").touch()
         self.commit(a, "Adjust")

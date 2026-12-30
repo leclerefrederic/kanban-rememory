@@ -84,6 +84,11 @@ def main(argv=None, root=ROOT):
     show = sub.add_parser("show", help="open phases and the current board")
     show.add_argument("--module")
     sub.add_parser("resume", help="read the current phase or suggest the next backlog item")
+    transfer = sub.add_parser("transfer", help="hand off the phase or recover it with user approval")
+    transfer.add_argument("generation", help="phase and transfer count from show")
+    target = transfer.add_mutually_exclusive_group(required=True)
+    target.add_argument("--to", help="recipient fingerprint from show")
+    target.add_argument("--recover", metavar="APPROVAL", help="user approval to take over here")
     sub.add_parser("doctor", help="check the project, main branches and configured backlog access")
     sub.add_parser("versions", help="the published release tags, newest first, and the current version")
     sub.add_parser("validate", help="check the records and documents of this checkout")
@@ -130,6 +135,8 @@ def main(argv=None, root=ROOT):
         if args.command in ("show", "resume"):
             phase.overview()
             state = phase.state()
+            if args.command == "resume" and state and state["owner"] == str(root):
+                phase.here()
             if state and state.get("worktrees"):
                 project = load_project(Path(state["owner"]))
                 worktrees.describe(project, state)
@@ -176,6 +183,13 @@ def main(argv=None, root=ROOT):
             return phase.check(commands)
         body = sys.stdin.read() if args.command == "new" and args.body else None
         with worktrees.locked(phase.lock):
+            if args.command == "transfer":
+                return phase.transfer(args.generation, args.to, args.recover)
+            if args.command == "start":
+                if phase.state():
+                    phase.here()
+                elif not phase.session:
+                    raise ValueError("Set a unique KR_SESSION_ID for this session before starting.")
             if args.command == "new" or (args.command == "start" and args.issue is not None):
                 roots = set(phase.checkouts().values()) - {root}
                 other_boards = (path / project.directory / "modules" for path in roots)

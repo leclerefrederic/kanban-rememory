@@ -2,6 +2,8 @@
 
 The Orchestrator carries each Card from request to verified publication in the current chat. The user decides scope, acceptance and merge approval; nothing here grants authorization. Run commands from the checkout root with Python 3.9+ and Git. `kr` stands for `python3 kanban-rememory/orchestrator/tools/kr.py`.
 
+Before editing files or running Git writes, run `kr show` in the intended checkout. If its phase is occupied or has no session owner, stop and request a [transfer](../documentation/guide.md#session-transfer). Never borrow another session's ID. A delegated agent may work only in its assigned Card checkout. KR cannot block direct file edits or Git commands.
+
 ## Rules
 
 1. **Records.** DIR is the working folder named by `directory` in `kanban-rememory.json`. Each module has a Kanban in `DIR/modules/<module>/`: one folder per stage, and `resources/<card-id>/` for attachments. A Card is one file with a stable ID, and its folder is its stage. Work without a natural owner, including cross-module work that ships together, goes to `misc` with an `affected_modules` list. `kanban-rememory.json` at the root holds the project settings: modules, workflow and the current release `version`; it names `directory` (DIR below) and may hold `kit`. To add a module, once the user agrees, add its ID to `modules` there and run `validate`. `DIR/rememory/` is the journal, one file per date.
@@ -101,7 +103,7 @@ If checkout creation fails after registration, `kr show` lists the missing check
 `kr versions` lists the published release tags, newest first, and the current version.
 
 - Run `kr resume` for the local phase, Card instructions, decisions, checks and next actions. Confirm any required approvals against the original records.
-- `kr show` names all phases and the current one. Before taking it over, confirm that the previous session has stopped, then resume on that branch.
+- `kr show` names all phases and the current one. Wait for the owner to transfer control. If unavailable, confirm with the user that it stopped and get explicit recovery approval before using `kr transfer GENERATION --recover "approval"`. Check ownership again before resuming.
 - When `origin/main` has moved, merge it, check again and ask for approval again.
 - When records disagree, stop the dependent work and report what disagrees.
 

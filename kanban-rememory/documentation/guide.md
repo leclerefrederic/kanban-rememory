@@ -65,6 +65,17 @@ Run `python3 kanban-rememory/orchestrator/tools/kr.py resume` in the phase or a 
 
 The agent reports the active Card, the revision and the latest verified result, any blocker and the next action. It compares the files and the Git state with the Card and reports any conflict before continuing. Approvals that still cover the action remain valid. Work waiting for your merge approval is shown to you again, and an interrupted publication is finished first. No background service runs: a session does the work.
 
+### Session transfer
+
+Run `kr show` before editing. Each phase belongs to the session that started it. KR uses the first available ID from `CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `KR_SESSION_ID`. If none exists, generate a fresh UUID for this session and supply it as `KR_SESSION_ID` on every call. Never share it or store it in project settings.
+
+1. The incoming session runs `kr show` and gives the owner its **Current session** fingerprint. An occupied phase allows inspection only. Stop before editing.
+2. The owner stops work and runs `kr transfer GENERATION --to FINGERPRINT` in the phase checkout. Copy the generation shown after `transfer`, for example `CARD-00000042-0`. Only one transfer can use that generation.
+3. If the owner is gone, cannot be identified or predates session tracking, confirm that work has stopped and obtain explicit user approval. The incoming session runs `kr transfer GENERATION --recover "user approval"` with the actual approval. Never retry a stale generation without checking with the new owner.
+4. The recipient checks for `yours` in `kr show`, then runs `kr resume`. Transfers are recorded locally in the phase record and archived under the common Git directory in `kanban-rememory/transfers-TAG.json` at publication.
+
+KR checks ownership for phase operations including resume, verification and publication. Delegates can still check their assigned Card in its separate worktree. Direct file edits, Git commands and truthful session IDs and approvals depend on agents following the workflow.
+
 ## Report a defect
 
 Tell the agent when delivered behavior differs from what was agreed: the version if known, the steps, what you expected, what happened, and the exact error or a screenshot. Say whether it blocks you. A defect in work in progress sends that Card back to rework; a defect in completed work gets a new Card. A correction restores the agreed behavior, while a different behavior goes through scope approval. The defect stays open until its correction is verified.
