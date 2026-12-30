@@ -24,3 +24,7 @@ GitHub [#3](https://github.com/leclerefrederic/kanban-rememory/issues/3)
 - 2026-12-30T15:31:37+01:00 — Stage moved from `backlog` to `development`.
 
 - 2026-12-30 — F demande de poursuivre sur main et autorise la publication jusqu’à la clôture de l’issue #3.
+
+- 2026-12-30T15:37:53+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-30T15:37:53+01:00 — Merge approved for the verified candidate `292982a5ec02499a484564643dab98e63f62d89b`: “tu as mon accord pur tout pousser jusqu'à cloture de l'issue 3.”.
