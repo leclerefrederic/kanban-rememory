@@ -26,3 +26,7 @@ Codex a confirmé « Phase 255 #5 » à l’ouverture sur main. Relecture des ex
 ## History
 
 - 2026-12-31T00:39:49+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-31T00:40:33+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-31T00:40:33+01:00 — Merge approved for the verified candidate `4138d18e5a41f6b47a05aac44c62de9ed165ae27`: “Oui, publie la v0.9.4”.
