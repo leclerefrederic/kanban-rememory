@@ -24,3 +24,7 @@ Relecture du workflow et du guide pour les cas de réussite, d’échec, de livr
 ## History
 
 - 2026-12-31T00:42:00+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-31T00:43:00+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-31T00:43:00+01:00 — Merge approved for the verified candidate `93690c8f20bc125bd7d525c45e47950b0b3056e1`: “Oui, publie la v0.9.5 et archive cette session.”.
