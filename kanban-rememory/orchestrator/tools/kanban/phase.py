@@ -83,6 +83,8 @@ class Phase:
         return None
 
     def overview(self):
+        for pending in sorted(self.lock.parent.glob("production-v*.json")):
+            print(f"Awaiting production confirmation: {pending.stem.removeprefix('production-')}")
         for _, state in self.phases():
             root = Path(state["owner"])
             print(f"{state['branch']} | {state['module']} | {root} | {', '.join(state['cards'])}")
@@ -324,6 +326,27 @@ class Phase:
         path.write_text(json.dumps({**data, "version": version}, indent=2, ensure_ascii=False) + "\n",
                         encoding="utf-8")
 
+    def confirm_production(self, tag, approval, evidence):
+        if not all(text.strip() and len(text.splitlines()) == 1 for text in (approval, evidence)):
+            raise ValueError("Provide production approval and evidence of completed deployment.")
+        self.file = self.lock.parent / f"production-{tag}.json"
+        if self.file not in self.lock.parent.glob("production-v*.json"):
+            raise ValueError("No pending production delivery for this tag in this clone.")
+        pending = json.loads(self.file.read_text(encoding="utf-8"))
+        ref = f"refs/tags/{tag}"
+        if git(self.root, "ls-remote", "--refs", "origin", ref) != f"{pending['head']}\t{ref}":
+            raise ValueError("The published tag differs from the pending delivery.")
+        pending.update(approval=approval, evidence=evidence)
+        self.save(pending)
+        for card, (repo, number) in list(pending["issues"].items()):
+            if issues.repository(self.root) != repo:
+                raise ValueError("The repository differs from the published project.")
+            issues.finish(self.root, repo, number, card, tag)
+            del pending["issues"][card]
+            self.save(pending)
+        self.file.rename(self.lock.parent / f"confirmed-{tag}.json")
+        print(f"Production confirmed for {tag}.")
+
     def publish(self, summary=None, approval=None, notify=None, language="en", revision=None):
         """Close the verified Cards, commit, push to origin/main, return to an up-to-date main and end the phase."""
         if any(text is not None and (not text.strip() or "\n" in text or "\r" in text) for text in (summary, approval)):
@@ -420,7 +443,18 @@ class Phase:
                  "--chat-name", notify or self.project.name, "--language", language, "--send"],
                 cwd=self.root, capture_output=True, text=True)
             print((alert.stdout + alert.stderr).strip())
-        self.file.unlink()
+        phase_file = self.file
+        pending = {}
+        for card, (repo, number) in state.get("issues", {}).items():
+            if card in delivered:
+                pending[card] = (repo, number)
+            else:
+                issues.release(self.root, repo, number)
+        if pending:
+            self.file = self.lock.parent / f"production-{tag}.json"
+            self.save({"head": head, "issues": pending})
+            print(f"Issues remain open. After approved deployment: kr confirm-production {tag} --approval ... --evidence ...")
+        phase_file.unlink()
         if state["branch"] != "main":
             try:
                 if main != self.root:
@@ -437,6 +471,5 @@ class Phase:
                 git(main, "branch", "--quiet", "--delete", state["branch"])
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
                 print(f"Kept release checkout or branch at {self.root}: {error}")
-        issues.finish(main or self.root, state.get("issues", {}), delivered, tag)
         post_publish(main or self.root, approved.post_publish, verified, head, tag, delivered)
         return 0

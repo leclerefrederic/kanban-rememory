@@ -115,6 +115,10 @@ def main(argv=None, root=ROOT):
     publish.add_argument("--revision", help="approved SHA, required for concurrent phases")
     publish.add_argument("--notify", metavar="CHAT", help="chat to return to in the Remy delivery alert (default: the project name)")
     publish.add_argument("--language", choices=("en", "fr"), default="en", help="language of the alert labels")
+    production = sub.add_parser("confirm-production", help="close reserved issues after approved, completed production delivery")
+    production.add_argument("tag", help="published tag, e.g. v1.2.3")
+    production.add_argument("--approval", required=True, help="explicit production approval")
+    production.add_argument("--evidence", required=True, help="confirmation of completed production delivery")
     args = parser.parse_args(argv)
     if commands and args.command != "check":
         parser.error("Only check takes commands after --.")
@@ -175,6 +179,8 @@ def main(argv=None, root=ROOT):
             if args.command == "new" or (args.command == "start" and args.issue is not None):
                 roots = set(phase.checkouts().values()) - {root}
                 other_boards = (path / project.directory / "modules" for path in roots)
+            if args.command == "confirm-production":
+                return phase.confirm_production(args.tag, args.approval, args.evidence)
             if args.command == "worktree":
                 return worktrees.create(phase, args.card)
             if args.command == "integrate":

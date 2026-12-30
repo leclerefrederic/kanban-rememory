@@ -95,14 +95,9 @@ def start(phase, number, module, mode, part, other_boards):
         raise
 
 
-def finish(root, issues, delivered, tag):
-    for card, (repo, number) in issues.items():
-        if card in delivered:
-            endpoint = f"issues/{number}"
-            try:
-                api(root, repo, "POST", endpoint + "/comments", body=f"{card} delivered in {tag}.")
-                api(root, repo, "PATCH", endpoint, state="closed", state_reason="completed")
-            except (OSError, ValueError) as error:
-                print(f"Published {tag}. Check {repo}#{number} and its reservation manually: {error}", file=sys.stderr)
-                continue
-        release(root, repo, number)
+def finish(root, repo, number, card, tag):
+    endpoint = f"issues/{number}"
+    if api(root, repo, "GET", endpoint)["state"] == "open":
+        api(root, repo, "POST", endpoint + "/comments", body=f"{card} delivered in {tag}.")
+        api(root, repo, "PATCH", endpoint, state="closed", state_reason="completed")
+    release(root, repo, number)
