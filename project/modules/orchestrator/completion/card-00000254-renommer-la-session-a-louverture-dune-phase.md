@@ -22,3 +22,7 @@ Codex a confirmé le titre « Phase 254 » après ouverture sur main. La règle 
 ## History
 
 - 2026-12-31T00:23:01+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-31T00:25:15+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-31T00:25:15+01:00 — Merge approved for the verified candidate `e68f9d6d1c37569495ecce72d721fc6790a962cb`: “Oui, publie la v0.9.3”.
