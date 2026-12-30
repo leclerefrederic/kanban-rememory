@@ -44,6 +44,7 @@ def post_publish(root, command, verified, head, tag, delivered):
         if script.read_bytes() != approved:
             raise ValueError("The script differs from the approved revision.")
         subprocess.run(command, cwd=root, env={**os.environ, **env}, check=True)
+        return True
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Published {tag}. post_publish failed: {error}. Retry the script only with {env}", file=sys.stderr)
 
@@ -129,7 +130,9 @@ class Phase:
                     raise ValueError(f"Restore {state['branch']} in {root}.")
                 active = sum(len(cards(project, stage, state["module"])) for stage in project.workflow["active"])
                 status = state["verified"] or "no"
-                if status != "no" and (git(root, "rev-parse", "HEAD") != status or
+                if delivery := state.get("delivery"):
+                    print(f"  Approved: {status} | {delivery['tag']} | targets: {', '.join(delivery['targets']) or 'Git'}")
+                elif status != "no" and (git(root, "rev-parse", "HEAD") != status or
                                        not is_ancestor(root, "refs/heads/main", status) or
                                        worktrees.dirty(root)):
                     status = "stale"
@@ -171,6 +174,11 @@ class Phase:
             return f"switch to {state['branch']}"
         if not self.owns(state):
             return "stop and request transfer"
+        if delivery := state.get("delivery"):
+            missing = [t for t in delivery["targets"] if t not in delivery["evidence"]]
+            if missing and delivery.get("published"):
+                return f"verify {delivery['tag']} delivery on " + ", ".join(missing)
+            return "resume publish with the recorded approval"
         for stage in self.project.workflow["active"]:
             for path in cards(self.project, stage):
                 card = card_id(path)
@@ -287,6 +295,8 @@ class Phase:
         """Keep tests outside the lock. Re-read shared state before recording the result."""
         with worktrees.locked(self.lock):
             state, target = self.target()
+            if state.get("delivery"):
+                raise ValueError("Delivery is in progress. Resume publish for the approved revision.")
             token = target["check_id"] = uuid4().hex
             target["verified"] = None
             self.save(state)
@@ -365,8 +375,16 @@ class Phase:
         path.write_text(json.dumps({**data, "version": version}, indent=2, ensure_ascii=False) + "\n",
                         encoding="utf-8")
 
-    def confirm_production(self, tag, approval, evidence):
-        if not all(text.strip() and len(text.splitlines()) == 1 for text in (approval, evidence)):
+    def confirm_production(self, tag, approval, evidence, target=None):
+        if target is not None:
+            delivery = self.here().get("delivery", {})
+            if (not delivery.get("published") or delivery["tag"] != tag or target not in delivery["targets"]
+                    or (target == "post_publish" and not delivery.get("hook_started"))):
+                raise ValueError("Expected a published tag and target from the approved phase.")
+            if not evidence.strip() or len(evidence.splitlines()) != 1:
+                raise ValueError("Provide evidence of completed deployment.")
+            return self.publish(proof=(target, evidence))
+        if not approval or not all(text.strip() and len(text.splitlines()) == 1 for text in (approval, evidence)):
             raise ValueError("Provide production approval and evidence of completed deployment.")
         self.file = self.lock.parent / f"production-{tag}.json"
         if self.file not in self.lock.parent.glob("production-v*.json"):
@@ -386,15 +404,70 @@ class Phase:
         self.file.rename(self.lock.parent / f"confirmed-{tag}.json")
         print(f"Production confirmed for {tag}.")
 
-    def publish(self, summary=None, approval=None, notify=None, language="en", revision=None):
+    def push_version(self, head, tag, upstream):
+        known = subprocess.run(["git", "rev-parse", "--quiet", "--verify", f"refs/tags/{tag}^{{commit}}"], cwd=self.root,
+                               capture_output=True, text=True).stdout.strip()  # the closing commit's version names the publication
+        if known and known != head:
+            raise ValueError(f"Tag {tag} already marks another revision: fix version in kanban-rememory.json.")
+        ref = f"refs/tags/{tag}"
+        remote = git(self.root, "ls-remote", "--refs", "origin", ref)
+        if remote and remote.split()[0] != head:
+            raise ValueError(f"Remote tag {tag} already marks another revision.")
+        if upstream != head or not remote:
+            git(self.root, "push", "--quiet", "--atomic", "origin", "HEAD:refs/heads/main", f"HEAD:{ref}")
+            if origin_main(self.root) != head or git(self.root, "ls-remote", "--refs", "origin", ref) != f"{head}\t{ref}":
+                raise ValueError(f"Could not confirm origin/main and {tag}.")
+        if not known:
+            git(self.root, "tag", tag, head)
+
+    def deliver(self, state, main, upstream, proof):
+        """Publish the version first. Only the later records commit may close delivered Cards."""
+        delivery = state["delivery"]
+        head, tag = delivery["head"], delivery["tag"]
+        ref = f"refs/tags/{tag}"
+        if not delivery.get("published"):
+            self.push_version(head, tag, upstream)
+            delivery["published"] = True
+            self.save(state)
+        elif upstream != head or git(self.root, "ls-remote", "--refs", "origin", ref) != f"{head}\t{ref}":
+            raise ValueError(f"Check origin/main and {tag} before resuming delivery.")
+        evidence = delivery["evidence"]
+        if proof:
+            evidence.setdefault(*proof)
+            self.save(state)
+        if self.project.post_publish and "post_publish" not in evidence:
+            if delivery.get("hook_started"):
+                raise ValueError(f"Verify post_publish for {tag}, then confirm-production with --target post_publish.")
+            if main and main != self.root:
+                git(main, "merge", "--quiet", "--ff-only", head)
+            delivery["hook_started"] = True
+            self.save(state)
+            live = [c for c in state["cards"] if find_card(self.project, c)[1] not in self.cancelled]
+            if not post_publish(main or self.root, self.project.post_publish, state["verified"], head, tag, live):
+                return False
+            evidence["post_publish"] = "exit 0"
+            self.save(state)
+        missing = [target for target in delivery["targets"] if target not in evidence]
+        if missing:
+            print(f"Awaiting delivery evidence for {tag}: {', '.join(missing)}")
+            return False
+        return True
+
+    def publish(self, summary=None, approval=None, notify=None, language="en", revision=None, targets=None, proof=None):
         """Close the verified Cards, commit, push to origin/main, return to an up-to-date main and end the phase."""
         if any(text is not None and (not text.strip() or "\n" in text or "\r" in text) for text in (summary, approval)):
             raise ValueError("Give --summary and --approval as nonempty single lines.")
+        state = self.here()
+        delivery = state.get("delivery")
+        if delivery:
+            if (targets is not None and targets != delivery["external"]) or (revision and revision != state["verified"]):
+                raise ValueError("The approved revision and targets cannot change during delivery.")
+            summary, approval = delivery["summary"], delivery["approval"]
+            notify, language = delivery["notify"], delivery["language"]
         from notifications import active_services
         alerting = bool(notify or active_services(self.project))
         if alerting and not summary:
             raise ValueError("The delivery alert needs --summary: it is the text of the alert.")
-        state = self.here()
         require_clean(self.root)
         waiting = list(worktrees.pending(self.project, state))
         if waiting:
@@ -410,6 +483,8 @@ class Phase:
             raise ValueError("Local main moved: merge it, check again and ask for a new approval.")
         if main and main != self.root:
             require_clean(main)
+        if delivery and head != delivery.get("closing", delivery["head"]):
+            raise ValueError("The checkout differs from the approved delivery.")
         if head == verified:
             if (revision or sum(1 for _ in self.phases()) > 1) and revision != verified:
                 raise ValueError(f"Approval for {state['branch']} requires --revision {verified}.")
@@ -421,14 +496,41 @@ class Phase:
                 raise ValueError(f"Remote tag v{version} already exists. Resolve the version conflict before publishing.")
             if git(self.root, "tag", "--list", f"v{version}"):
                 raise ValueError(f"Local tag v{version} already exists. Resolve the version conflict before publishing.")
-            closed = self.close(state, head, summary, approval)
-            self.write_version(version)
+            if targets or self.project.post_publish or state.get("issues"):
+                targets = targets or []
+                if any(not t.strip() or t == "post_publish" or not t.isprintable() for t in targets):
+                    raise ValueError("Use nonempty external target names other than post_publish.")
+                self.write_version(version)
+                git(self.root, "commit", "-qm", f"Publish v{version} for approved delivery", "--", str(settings_path(self.root)))
+                head = git(self.root, "rev-parse", "HEAD")
+                delivery = state["delivery"] = dict(head=head, tag=f"v{version}", approval=approval, summary=summary,
+                    notify=notify, language=language, external=targets, evidence={},
+                    targets=targets + (["post_publish"] if self.project.post_publish else []))
+                self.save(state)
+        if delivery and not delivery.get("closing"):
+            expected = json.loads(git(self.root, "show", f"{verified}:{CONFIG}"))
+            expected["version"] = delivery["tag"][1:]
+            if (git(self.root, "diff", "--name-only", verified, head) != settings_path(self.root).as_posix()
+                    or json.loads(git(self.root, "show", f"{head}:{CONFIG}")) != expected):
+                raise ValueError("Only the release version may change before delivery.")
+            if not self.deliver(state, main, upstream, proof):
+                return 1 if self.project.post_publish and "post_publish" not in delivery["evidence"] else 0
+            require_clean(self.root)
+            if git(self.root, "rev-parse", "HEAD") != delivery["head"]:
+                raise ValueError("HEAD changed during delivery.")
+        if head == verified or (delivery and not delivery.get("closing")):
+            closed = self.close(state, verified, summary, approval)
+            if not delivery:
+                self.write_version(version)
             git(self.root, "add", "--all", "--", *records(self.root), settings_path(self.root).as_posix())
             # The closing commit keeps the authorship trailers of the verified candidate.
-            trailers = git(self.root, "log", "-1", "--format=%(trailers:key=Co-Authored-By)")
+            trailers = git(self.root, "log", "-1", "--format=%(trailers:key=Co-Authored-By)", verified)
             git(self.root, "commit", "--quiet", "-m",
                 f"Close {', '.join(closed)} with recorded merge approval" + (f"\n\n{trailers}" if trailers else ""))
             head = git(self.root, "rev-parse", "HEAD")
+            if delivery:
+                delivery["closing"] = head
+                self.save(state)
         allowed = records(self.root) + (settings_path(self.root).as_posix(),)
         outside = [path for path in git(self.root, "diff", "--name-only", verified, head).splitlines()
                    if not path.startswith(allowed)]
@@ -452,20 +554,28 @@ class Phase:
         if validate(self.project):
             raise ValueError("Fix the findings, amend the closing commit, then publish again.")
         tag = f"v{load_project(self.root).version}"
-        known = subprocess.run(["git", "rev-parse", "--quiet", "--verify", f"refs/tags/{tag}^{{commit}}"], cwd=self.root,
-                               capture_output=True, text=True).stdout.strip()  # the closing commit's version names the publication
-        if known and known != head:
-            raise ValueError(f"Tag {tag} already marks another revision: fix version in kanban-rememory.json.")
-        ref = f"refs/tags/{tag}"
-        remote = git(self.root, "ls-remote", "--refs", "origin", ref)
-        if remote and remote.split()[0] != head:
-            raise ValueError(f"Remote tag {tag} already marks another revision.")
-        if upstream != head or not remote:
-            git(self.root, "push", "--quiet", "--atomic", "origin", "HEAD:refs/heads/main", f"HEAD:{ref}")
-            if origin_main(self.root) != head or git(self.root, "ls-remote", "--refs", "origin", ref) != f"{head}\t{ref}":
-                raise ValueError(f"Could not confirm origin/main and {tag}.")
-        if not known:
-            git(self.root, "tag", tag, head)
+        if delivery:
+            ref = f"refs/tags/{tag}"
+            if git(self.root, "ls-remote", "--refs", "origin", ref) != f"{delivery['head']}\t{ref}":
+                raise ValueError("The published tag differs from the approved delivery.")
+            if origin_main(self.root) != head:
+                git(self.root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+                if origin_main(self.root) != head:
+                    raise ValueError("Could not confirm delivery records on origin/main.")
+        else:
+            self.push_version(head, tag, upstream)
+        for card, (repo, number) in list(state.get("issues", {}).items()):
+            if issues.repository(self.root) != repo:
+                raise ValueError("The repository differs from the published project.")
+            if card in delivered:
+                issues.finish(self.root, repo, number, card, tag)
+            else:
+                issues.release(self.root, repo, number, strict=True)
+            del state["issues"][card]
+            self.save(state)
+        if delivery:
+            self.file.with_name(f"confirmed-{tag}.json").write_text(json.dumps(
+                dict(delivery, verified=verified, cards=delivered), indent=2), encoding="utf-8")
         worktrees.remove_completed(self.root, state)
         if state["branch"] != "main":
             if main is None:
@@ -473,7 +583,8 @@ class Phase:
                 main = self.root
             git(main, "merge", "--quiet", "--ff-only", head)
 
-        print(f"Published {head} on origin/main as {tag}"
+        published = delivery["head"] if delivery else head
+        print(f"Published {published} on origin/main as {tag}"
               + "; main is up to date and the phase is over.")
         if alerting:
             alert = subprocess.run(
@@ -483,16 +594,6 @@ class Phase:
                 cwd=self.root, capture_output=True, text=True)
             print((alert.stdout + alert.stderr).strip())
         phase_file = self.file
-        pending = {}
-        for card, (repo, number) in state.get("issues", {}).items():
-            if card in delivered:
-                pending[card] = (repo, number)
-            else:
-                issues.release(self.root, repo, number)
-        if pending:
-            self.file = self.lock.parent / f"production-{tag}.json"
-            self.save({"head": head, "issues": pending})
-            print(f"Issues remain open. After approved deployment: kr confirm-production {tag} --approval ... --evidence ...")
         if state.get("transfers"):
             self.file = self.lock.parent / f"transfers-{tag}.json"
             self.save(state["transfers"])
@@ -513,5 +614,4 @@ class Phase:
                 git(main, "branch", "--quiet", "--delete", state["branch"])
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
                 print(f"Kept release checkout or branch at {self.root}: {error}")
-        post_publish(main or self.root, approved.post_publish, verified, head, tag, delivered)
         return 0

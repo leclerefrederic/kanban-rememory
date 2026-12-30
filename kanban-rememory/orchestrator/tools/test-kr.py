@@ -166,16 +166,20 @@ class KrTests(unittest.TestCase):
         self.kr(release, "check")
         self.kr(release, *publish)
         self.assertFalse(release.exists())
-        self.assertEqual(json.loads(output.read_text()), [str(root), self.git(root, "rev-parse", "HEAD"),
+        self.assertEqual(json.loads(output.read_text()), [str(root), self.git(root, "rev-parse", "v0.1.0"),
                                                         "0.1.0", ["CARD-00000001"]])
         script.write_text("raise SystemExit(2)")
         self.kr(root, "new", "Second")
         self.kr(root, "start", "CARD-00000002", "--main")
         self.commit(root, "Ready")
         self.kr(root, "check")
-        self.assertIn("post_publish failed", self.kr(root, *publish))
-        self.assertIn("Phase: none", self.kr(root, "show"))
+        self.assertIn("post_publish failed", self.kr(root, *publish, expected=1))
+        self.assertIn("verify v0.1.1 delivery on post_publish", self.kr(root, "show"))
+        self.assertIn("Verify post_publish", self.kr(root, "publish", expected=1))
         self.assertEqual(self.git(root, "rev-parse", "v0.1.1"), self.git(root, "rev-parse", "origin/main"))
+
+        self.kr(root, "confirm-production", "v0.1.1", "--target", "post_publish", "--evidence", "Recovered")
+        self.assertIn("Phase: none", self.kr(root, "show"))
 
     def test_hook_refuses_changed_script(self):
         from kanban.phase import post_publish
@@ -230,6 +234,7 @@ class KrTests(unittest.TestCase):
         (root / "kanban-rememory.json").write_text(json.dumps(self.settings))
         issue = dict(title="Fix", body="Keep this\n## History\n[link](missing)\n````", state="open")
         labels, closed = set(), []
+        fail_close = [True]
         def api(cwd, repo, method, path, **fields):
             self.assertEqual(repo, "test/fixture")
             if path == "labels":
@@ -239,7 +244,10 @@ class KrTests(unittest.TestCase):
             elif method == "DELETE":
                 labels.remove(path.split("/")[-1])
             elif method == "GET":
-                return issue
+                return [data for endpoint, data in closed if endpoint.endswith("/comments")] if "/comments?" in path else issue
+            elif method == "PATCH" and fail_close:
+                fail_close.pop()
+                raise ValueError("GitHub offline")
             elif method == "PATCH" or path.endswith("/comments"):
                 closed.append((path, fields))
         with mock.patch("kanban.issues.api", api), mock.patch("kanban.issues.repository", return_value="test/fixture"):
@@ -257,18 +265,25 @@ class KrTests(unittest.TestCase):
             self.kr(root, *publish, expected=1)
             self.assertFalse(closed)
             self.kr(root, "check")
-            self.kr(root, *publish)
+            self.kr(root, *publish, "--target", "web", "--target", "Studio")
             self.assertFalse(closed)
             self.assertEqual(labels, {"kr-reserved-42"})
-            self.assertIn("Awaiting production confirmation: v0.0.1", self.kr(root, "show", "--module", "a"))
-            confirm = ["confirm-production", "v0.0.1"]
-            self.kr(root, *confirm, "--approval", "Yes", expected=2)
-            self.kr(root, *confirm, "--evidence", "Live", expected=2)
-            self.kr(root, *confirm, "--approval", "Yes", "--evidence", " ", expected=1)
-            self.kr(root, "confirm-production", "v0.0.2", "--approval", "Yes", "--evidence", "Live", expected=1)
+            self.assertIn("development", self.card(root, "CARD-00000001").parts)
+            confirm = ["confirm-production", "v0.0.1", "--target"]
+            self.kr(root, *confirm, "web", "--evidence", " ", expected=1)
+            self.kr(root, *confirm, "other", "--evidence", "Live", expected=1)
+            self.kr(root, "publish", "--target", "other", expected=1)
+            self.kr(root, *confirm, "web", "--evidence", "Live")
             self.assertFalse(closed)
-            self.kr(root, *confirm, "--approval", "Yes", "--evidence", "Production verified")
-            self.kr(root, *confirm, "--approval", "Yes", "--evidence", "Live", expected=1)
+            self.assertIn("verify v0.0.1 delivery on Studio", self.kr(root, "resume"))
+            self.assertIn("GitHub offline", self.kr(root, *confirm, "Studio", "--evidence", "Production verified", expected=1))
+            self.assertEqual(labels, {"kr-reserved-42"})
+            self.assertIn("resume publish", self.kr(root, "resume"))
+            closing = self.git(root, "rev-parse", "HEAD")
+            self.kr(root, "publish")
+            self.assertEqual(closing, self.git(root, "rev-parse", "HEAD"))
+            self.kr(root, *confirm, "Studio", "--evidence", "Live", expected=1)
+            self.assertEqual(len(closed), 2)
             self.assertEqual(closed[0], ("issues/42/comments", {"body": "CARD-00000001 delivered in v0.0.1."}))
             self.assertEqual(closed[1][1]["state"], "closed")
             self.assertFalse(labels)

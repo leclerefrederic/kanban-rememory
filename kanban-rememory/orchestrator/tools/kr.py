@@ -118,11 +118,13 @@ def main(argv=None, root=ROOT):
     publish.add_argument("--summary", help="one line for the journal and the delivery alert")
     publish.add_argument("--approval", help="the user's approval, quoted")
     publish.add_argument("--revision", help="approved SHA, required for concurrent phases")
+    publish.add_argument("--target", action="append", help="external target requiring delivery evidence (repeatable)")
     publish.add_argument("--notify", metavar="CHAT", help="chat to return to in the Remy delivery alert (default: the project name)")
     publish.add_argument("--language", choices=("en", "fr"), default="en", help="language of the alert labels")
     production = sub.add_parser("confirm-production", help="close reserved issues after approved, completed production delivery")
     production.add_argument("tag", help="published tag, e.g. v1.2.3")
-    production.add_argument("--approval", required=True, help="explicit production approval")
+    production.add_argument("--target", help="delivered target from the approved phase")
+    production.add_argument("--approval", help="production approval for legacy pending tags only")
     production.add_argument("--evidence", required=True, help="confirmation of completed production delivery")
     args = parser.parse_args(argv)
     if commands and args.command != "check":
@@ -185,6 +187,8 @@ def main(argv=None, root=ROOT):
         with worktrees.locked(phase.lock):
             if args.command == "transfer":
                 return phase.transfer(args.generation, args.to, args.recover)
+            if args.command in ("new", "start", "move", "worktree", "integrate") and (phase.state() or {}).get("delivery"):
+                raise ValueError("Delivery is in progress. Resume publish for the approved revision.")
             if args.command == "start":
                 if phase.state():
                     phase.here()
@@ -194,7 +198,7 @@ def main(argv=None, root=ROOT):
                 roots = set(phase.checkouts().values()) - {root}
                 other_boards = (path / project.directory / "modules" for path in roots)
             if args.command == "confirm-production":
-                return phase.confirm_production(args.tag, args.approval, args.evidence)
+                return phase.confirm_production(args.tag, args.approval, args.evidence, args.target)
             if args.command == "worktree":
                 return worktrees.create(phase, args.card)
             if args.command == "integrate":
@@ -215,7 +219,7 @@ def main(argv=None, root=ROOT):
                     parser.error("--module requires --issue with start.")
                 return phase.start(args.card, mode, part)
             else:
-                return phase.publish(args.summary, args.approval, args.notify, args.language, args.revision)
+                return phase.publish(args.summary, args.approval, args.notify, args.language, args.revision, args.target)
             return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

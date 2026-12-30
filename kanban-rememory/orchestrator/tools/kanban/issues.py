@@ -53,10 +53,14 @@ def backlog(root):
         raise ValueError(f"GitHub backlog unavailable. Check origin and gh access: {error}") from error
 
 
-def release(root, repo, number):
+def release(root, repo, number, *, strict=False):
     try:
         api(root, repo, "DELETE", f"labels/kr-reserved-{number}")
     except (OSError, ValueError) as error:
+        if strict:
+            if "HTTP 404" in str(error):
+                return
+            raise
         print(f"Remove label kr-reserved-{number} in {repo} manually: {error}", file=sys.stderr)
 
 
@@ -98,6 +102,9 @@ def start(phase, number, module, mode, part, other_boards):
 def finish(root, repo, number, card, tag):
     endpoint = f"issues/{number}"
     if api(root, repo, "GET", endpoint)["state"] == "open":
-        api(root, repo, "POST", endpoint + "/comments", body=f"{card} delivered in {tag}.")
+        message = f"{card} delivered in {tag}."
+        comments = api(root, repo, "GET", endpoint + "/comments?per_page=100")
+        if not any(comment["body"] == message for comment in comments):
+            api(root, repo, "POST", endpoint + "/comments", body=message)
         api(root, repo, "PATCH", endpoint, state="closed", state_reason="completed")
-    release(root, repo, number)
+    release(root, repo, number, strict=True)

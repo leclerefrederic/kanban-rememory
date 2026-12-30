@@ -49,7 +49,7 @@ For a release, you can ask the Orchestrator to assign independent Cards of one m
 
 You can also run the tool yourself: `python3 kanban-rememory/orchestrator/tools/kr.py show` lists all phases and shows the current board and next action; `python3 kanban-rememory/orchestrator/tools/kr.py versions` lists the published versions.
 
-Once authorized, the agent implements, runs the relevant automated checks and fixes what it can within scope. It hands control back only when it needs a decision or an action from you, or when the work is done. Before starting, the agent asks whether to work directly on `main` or in a release. Every publication raises the version number and tags it `vX.Y.Z`: a publication on `main` raises the patch (`0.1.0` to `0.1.1`), a release, which groups Cards on one branch, raises the minor (`0.1.7` to `0.2.0`). Tell the agent if you want another step, such as major. Before merging into `main`, it shows you the verified revision, what was checked and anything that merging or pushing triggers, such as a deployment. Then it waits for your explicit approval. A changed revision needs a new approval. If your request already says to merge, for example "do it and merge", that approval covers the verified result and the agent publishes without asking again. It asks again when a check fails or the change goes beyond what you asked. Checks that need you are done on that exact revision, and the agent records your verdict.
+Once authorized, the agent implements, runs the relevant automated checks and fixes what it can within scope. It hands control back only when it needs a decision or an action from you, or when the work is done. Before starting, the agent asks whether to work directly on `main` or in a release. Every publication raises the version number and tags it `vX.Y.Z`: a publication on `main` raises the patch (`0.1.0` to `0.1.1`), a release, which groups Cards on one branch, raises the minor (`0.1.7` to `0.2.0`). Tell the agent if you want another step, such as major. Before merging into `main`, it shows you the verified revision, what was checked and anything that merging or pushing triggers, such as a deployment. Then it waits for your explicit approval. A changed revision needs a new approval. If your request already says to merge, for example "do it and merge", that approval covers the verified result and the agent publishes without asking again. A failed check blocks publication. A changed candidate or scope requires a new decision. Checks that need you are done on that exact revision, and the agent records your verdict.
 
 Run `kr doctor` before starting to validate settings, boards and documents and check local `main`, remote `origin/main` and GitHub backlog access when configured. It exits with a nonzero status on failure. It simulates an atomic Git push from HEAD to `origin/main` without updating remote refs or running local push hooks. A successful dry run cannot guarantee that server rules will allow a real push. It makes no repairs.
 
@@ -109,7 +109,17 @@ In GitHub mode, `kr show` lists open issues oldest first and marks reservations.
 
 Ask the agent to start issue #42. In a release checkout, for example, it runs `kr start --issue 42 --module misc --release`. KR reserves the open issue by creating the unique repository label `kr-reserved-42` and attaches it to the issue. Leave these labels to KR. A second agent cannot create the same reservation. The new Card links to the issue and captures its title and body at intake. The Card now governs scope. Explicitly record any agreed changes there. Editing the issue alone never updates the Card. You can still start a direct Card with `kr new` and `kr start`.
 
-Preview and Git publication leave issues open and reserved. A cancelled Card releases its reservation without closing the issue. Run `kr show` in the publishing clone to see pending tags. Only after explicit production approval and verified completion on every target, run `kr confirm-production v1.2.3 --approval "Production approved" --evidence "Deployment verified on all targets"` with the actual tag, approval and verification result. KR checks the remote tag, comments, closes the delivered issues and removes their reservations. If interrupted, retry confirmation in the same clone. If GitHub is unavailable or intake was interrupted, check active phases across clones before removing a stale label. If production was explicitly approved and verified and the publishing clone was lost, confirm the version comment and close the issue manually before removing the label. Never repeat a publication for issue cleanup.
+Approve the verified Preview once for the listed targets, publication and issue cleanup. Without a Preview, approve the same scope once before publication. A changed revision or target list requires a new decision. The agent supplies each independent target at publication, then records observed delivery results. For example, with the approved revision in `$SHA`:
+
+```sh
+kr publish --revision "$SHA" --summary "Release" --approval "Approved Preview for web and Studio" --target web --target Studio
+kr confirm-production v1.2.3 --target web --evidence "Verified web version 1.2.3"
+kr confirm-production v1.2.3 --target Studio --evidence "Verified Studio version 1.2.3"
+```
+
+KR verifies the remote tag. Git and a synchronous project hook need no extra command. Declare asynchronous deployments explicitly, even when a hook starts them. The agent verifies each result before recording it. The last result automatically closes the Cards, comments on and closes delivered issues, releases reservations and ends the phase. Cancelled issues remain open. With issues, a hook or external targets, the tag identifies the delivered version and a subsequent records commit on main closes the work. Trigger deployments on the tag only.
+
+Use `kr resume` in the publishing checkout to see missing targets. Retry only failed deliveries. Resume interrupted publication or GitHub cleanup with `kr publish` in that checkout. Older pending tags without a phase approval still require `kr confirm-production v1.2.3 --approval "Production approved" --evidence "Verified all targets"`.
 
 ## After publication
 
@@ -125,7 +135,7 @@ To run project-specific actions, add this entry to `kanban-rememory.json` and co
 
 With no hook, nothing extra runs. Use an interpreter and a project-relative script or a directly executable `./script`, followed by any arguments. KR passes the arguments directly without a shell. Review the command, script, dependencies and external actions before approval. Use a tracked regular file without symlinks. KR checks the command and script against the approved revision.
 
-After publishing main and its tag, synchronizing local main and finishing phase cleanup, KR invokes the script once from the main checkout. It supplies `KR_SHA` (full published commit), `KR_VERSION` (without the v prefix) and `KR_CARDS` (JSON array of delivered Card IDs excluding cancellations).
+After publishing main and its tag, KR invokes the script once from the main checkout when available or the phase checkout at the tagged revision. Exit zero confirms the script completed. It supplies `KR_SHA` (full published commit), `KR_VERSION` (without the v prefix) and `KR_CARDS` (JSON array of delivered Card IDs excluding cancellations).
 
 A failed hook leaves the release published. KR reports the failure and the three values. Fix the cause and rerun only the script from the main checkout at that revision, substituting the reported values. For example, for version 1.2.3:
 
@@ -133,4 +143,4 @@ A failed hook leaves the release published. KR reports the failure and the three
 KR_SHA="$(git rev-parse 'v1.2.3^{commit}')" KR_VERSION=1.2.3 KR_CARDS='["CARD-00000217","CARD-00000218"]' node scripts/post-publish.mjs
 ```
 
-KR never retries automatically. Make each action safe to repeat, for example by checking whether it already delivered that SHA.
+Verify the result, then run `kr confirm-production v1.2.3 --target post_publish --evidence "Verified recovery"` in the phase checkout. KR never reruns a started hook automatically. Check for partial delivery before retrying.
