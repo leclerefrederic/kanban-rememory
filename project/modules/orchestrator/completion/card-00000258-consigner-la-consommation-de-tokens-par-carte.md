@@ -21,3 +21,7 @@ GitHub [#8](https://github.com/leclerefrederic/kanban-rememory/issues/8)
 ## History
 
 - 2026-12-31T01:47:27+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-31T01:52:29+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-31T01:52:29+01:00 — Merge approved for the verified candidate `068f3fe30123d9ea36988a6d30747f4246b93dc8`: “Oui, déploie la v0.9.7 et n’archive pas ce chat.”.
