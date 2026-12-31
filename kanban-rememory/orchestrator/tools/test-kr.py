@@ -645,7 +645,7 @@ class KrTests(unittest.TestCase):
         journal = "".join(day.read_text() for day in (root / "project/rememory").glob("*.md"))
         self.assertEqual(journal.count("## a/CARD-00000001"), 1)
         self.assertRegex(journal, r"## a/CARD-00000001\n\nAlpha and Beta\.\n\nPhase Cards: CARD-00000001, "
-                                  r"CARD-00000004, CARD-00000002\.\n\nDuration: .+ Tokens \(Claude Code\): unavailable\.")
+                                  r"CARD-00000004, CARD-00000002\.\n\nDuration: .+ Tokens \(Claude Code\): unavailable \(no matching session log\)\.")
         self.assertIn(f"Verified revision: `{candidate}`. [Card](<../modules/a/completion/", journal)
         self.assertEqual(self.git(root, "ls-remote", "origin", "refs/heads/main").split()[0], closing)
         self.assertEqual((self.git(root, "branch", "--show-current"), self.git(root, "rev-parse", "HEAD")),
@@ -751,7 +751,7 @@ class KrTests(unittest.TestCase):
         rollout.parent.mkdir(parents=True)
         count = lambda at, i, c, o: {"timestamp": at, "type": "event_msg", "payload": {"type": "token_count", "info": {
             "total_token_usage": {"input_tokens": i, "cached_input_tokens": c, "output_tokens": o}}}}
-        rows = [{"timestamp": "2026-11-15T08:00:00Z", "type": "session_meta", "payload": {"cwd": str(work)}},
+        rows = [{"timestamp": "2026-11-15T08:00:00Z", "type": "session_meta", "payload": {"cwd": str(work), "id": "session"}},
                 count("2026-11-15T08:30:00Z", 100, 50, 10), count("2026-11-15T09:30:00Z", 300, 150, 40),
                 count("2026-11-15T12:00:00Z", 900, 450, 90)]
         rollout.write_text("\n".join(map(json.dumps, rows)) + "\n")
@@ -759,7 +759,31 @@ class KrTests(unittest.TestCase):
         self.assertIn("Duration: 1 h 30 min (CARD-1 15 min).", text)
         self.assertIn("Tokens (Claude Code): input 3, cache write 6, cache read 9, output 12.", text)
         self.assertIn("Tokens (Codex): input 200, cached input 100, output 30.", text)
-        self.assertIn("Tokens (Claude Code): unavailable.", report.report(start, end, [], [], "", {self.base}))
+        self.assertIn("Tokens (Claude Code): unavailable (no matching session log).", report.report(start, end, [], [], "", {self.base}))
+        self.assertIn("- CARD-1 — Tokens (Claude Code): input 1,", text)
+        self.assertIn("- Phase only — Tokens (Claude Code): input 2,", text)
+        second = history.replace("10:20", "10:45").replace("10:05", "10:20")
+        cards = [("CARD-1", history), ("CARD-2", second)]
+        state = {"session": report.fingerprint("session")}
+        rows.insert(2, count("2026-11-15T09:10:00Z", 150, 70, 20))
+        rollout.write_text("\n".join(map(json.dumps, rows)))
+        other = rollout.with_name("rollout-other.jsonl")
+        other.write_text(rollout.read_text().replace('"session"', '"other"'))
+        text = report.report(start, end, cards, ["development"], "completion", {work}, state)
+        self.assertIn("Tokens (Codex): input 200, cached input 100, output 30.", text)
+        self.assertIn("- CARD-1 — Tokens (Codex): input 50, cached input 20, output 10.", text)
+        self.assertIn("- CARD-2 — Tokens (Codex): input 150, cached input 80, output 20.", text)
+        self.assertIn("no usage for phase session", text)
+        transfer = {"at": "2026-11-15T10:20:00+01:00", "from": report.fingerprint("s")}
+        switched = report.report(start, end, cards, ["development"], "completion", {work},
+                                 dict(state, transfers=[transfer]))
+        self.assertIn("- CARD-1 — Tokens (Claude Code): input 1,", switched)
+        self.assertIn("- CARD-2 — Tokens (Codex): input 150,", switched)
+        overlap = [("CARD-1", history), ("CARD-2", history)]
+        text = report.report(start, end, overlap, ["development"], "completion", {work}, state)
+        self.assertIn("- Phase only — Tokens (Codex): input 200,", text)
+        self.assertIn("- CARD-1 — No attributable usage.", text)
+
 
     def test_config_file_holds_the_settings_and_picks_the_working_folder(self):
         fresh = self.repository("fresh")

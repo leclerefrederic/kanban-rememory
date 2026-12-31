@@ -125,6 +125,10 @@ Use `kr resume` in the publishing checkout to see missing targets. Retry only fa
 
 ## After publication
 
+The journal shows phase token totals followed by each Card’s share. At publication KR reads local session logs and uses the times of stage changes to assign each Claude Code message or Codex counter increase to the sole active Card. It follows session transfers and uses the assigned Card for a dedicated worktree. Usage outside an active interval or shared by overlapping Cards appears under `Phase only`. The breakdown is included in the totals. Codex cached input is part of input.
+
+Attribution uses the timestamp reported by the host. Missing logs, missing counters or an unmatched session ID can leave gaps. An unavailable measurement does not mean zero consumption.
+
 To run project-specific actions, add this entry to `kanban-rememory.json` and commit the script outside the kit.
 
 ```json

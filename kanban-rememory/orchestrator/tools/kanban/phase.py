@@ -1,7 +1,6 @@
 """One release per checkout, one approval per phase."""
 
 from datetime import datetime
-from hashlib import sha256
 import json
 import re
 import os
@@ -16,7 +15,7 @@ from .board import add_history, card_blocker, cards, find_card, local, move
 from .markdown import card_id
 from .project import CONFIG, parse_settings, bump, settings_path, common_directory, git, load_project
 from .worktrees import records, require_clean, is_ancestor
-from .report import report
+from .report import report, fingerprint
 from .validation import validate
 
 
@@ -57,7 +56,7 @@ class Phase:
         identity = next((os.environ[key].strip() for key in
                          ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "KR_SESSION_ID")
                          if os.environ.get(key, "").strip()), None)
-        self.session = sha256(identity.encode()).hexdigest()[:24] if identity else None
+        self.session = fingerprint(identity) if identity else None
         self.lock = self.common / "kanban-rememory/phase.lock"
 
     @property
@@ -354,10 +353,10 @@ class Phase:
             add_history(path, f"{now.isoformat(timespec='seconds')} — Merge approved for the verified "
                               f"candidate `{head}`: “{approval}”.")
             paths.append((card, path))
-        paths = paths or [(card, path) for card, _, path in found]  # every Card cancelled: link the first
+        paths.extend((card, path) for card, stage, path in found if stage in self.cancelled)
         texts = [(card, path.read_text(encoding="utf-8")) for card, path in paths]
         performance = report(datetime.fromisoformat(state["started"]), now, texts, workflow["active"], completed,
-                             {self.root, self.common.parent})
+                             {self.root, self.common.parent}, state)
         journal = local(self.project.journal)
         listed = f"Phase Cards: {', '.join(state['cards'])}.\n\n" if len(state["cards"]) > 1 else ""
         link = Path(os.path.relpath(paths[0][1], journal)).as_posix()
@@ -367,7 +366,7 @@ class Phase:
         current = day.read_text(encoding="utf-8") if day.exists() else f"# {now.date()} ({workflow['timezone']})\n"
         title, _, rest = current.partition("\n")
         day.write_text(f"{title}\n\n{entry}\n\n{rest.strip()}".rstrip() + "\n", encoding="utf-8")
-        return [card for card, _ in paths]
+        return [card for card, _, _ in (live or found)]
 
     def write_version(self, version):
         path = self.root / settings_path(self.root)

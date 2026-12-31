@@ -1,6 +1,7 @@
 """Phase performance line: durations from the Card History, token totals from host session logs."""
 
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -31,70 +32,112 @@ def lines(path):
         with path.open(encoding="utf-8") as stream:
             for line in stream:
                 try:
-                    yield json.loads(line)
+                    entry = json.loads(line)
+                    if isinstance(entry, dict):
+                        yield entry
                 except ValueError:
                     continue
-    except OSError:
+    except (OSError, UnicodeError):
         return
 
 
 def moment(value):
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return at if at.tzinfo else None
     except (AttributeError, ValueError):
         return None
 
 
-def claude_tokens(roots, start, end):
-    """Per-message usage in the Claude Code transcripts of these working directories."""
+def fingerprint(identity):
+    return sha256(identity.encode()).hexdigest()[:24]
+
+
+def valid_usage(usage, fields):
+    return (isinstance(usage, dict) and any(key in usage for _, key in fields)
+            and all(type(usage.get(key, 0)) is int and usage.get(key, 0) >= 0 for _, key in fields))
+
+
+def claude_events(roots, start, end, reason):
     home = Path(os.environ.get("KR_CLAUDE_HOME", Path.home() / ".claude")) / "projects"
     seen = {}
     for root in roots:
         for log in (home / re.sub(r"[^A-Za-z0-9]", "-", str(root))).glob("*.jsonl"):
+            reason["Claude Code"] = "no usage recorded during phase"
             for entry in lines(log):
                 message, when = entry.get("message"), moment(entry.get("timestamp"))
-                if isinstance(message, dict) and isinstance(message.get("usage"), dict) and when and start <= when <= end:
-                    seen[message.get("id") or (log.name, entry.get("uuid"))] = message["usage"]
-    if not seen:
-        return None
-    return {key: sum(usage.get(key, 0) for usage in seen.values()) for _, key in CLAUDE_FIELDS}
+                if isinstance(message, dict) and valid_usage(message.get("usage"), CLAUDE_FIELDS) and when and start <= when <= end:
+                    key = str(message.get("id") or (log.name, entry.get("uuid")))
+                    seen[key] = when, root, entry.get("sessionId") or log.stem, message["usage"]
+    yield from seen.values()
 
 
-def codex_tokens(roots, start, end):
-    """Growth of the cumulative token counters of Codex rollouts started in these directories."""
+def codex_events(roots, start, end, reason):
     home = Path(os.environ.get("KR_CODEX_HOME", Path.home() / ".codex")) / "sessions"
-    wanted = {str(root) for root in roots}
-    total = {key: 0 for _, key in CODEX_FIELDS}
-    found = False
+    wanted = {str(root): root for root in roots}
     for log in home.glob("*/*/*/rollout-*.jsonl"):
-        before = inside = cwd = None
+        previous, root, session = {}, None, None
         for entry in lines(log):
-            payload = entry.get("payload") or {}
+            payload = entry.get("payload")
+            if not isinstance(payload, dict):
+                continue
             if entry.get("type") == "session_meta":
-                cwd = payload.get("cwd")
-            usage = (payload.get("info") or {}).get("total_token_usage") if payload.get("type") == "token_count" else None
-            when = moment(entry.get("timestamp"))
-            if usage and when:
-                if when < start:
-                    before = usage
-                elif when <= end:
-                    inside = usage
-        if cwd in wanted and inside:
-            found = True
-            for key in total:
-                total[key] += inside.get(key, 0) - (before or {}).get(key, 0)
-    return total if found else None
+                root = wanted.get(str(payload.get("cwd")))
+                if root is None:
+                    break
+                session = payload.get("id")
+                reason["Codex"] = "no usage recorded during phase"
+            info = payload.get("info")
+            if root is None or payload.get("type") != "token_count" or not isinstance(info, dict):
+                continue
+            usage, when = info.get("total_token_usage"), moment(entry.get("timestamp"))
+            if not valid_usage(usage, CODEX_FIELDS) or not when:
+                continue
+            if start <= when <= end:
+                delta = {key: usage.get(key, 0) - previous.get(key, 0) for _, key in CODEX_FIELDS}
+                if min(delta.values()) >= 0:
+                    yield when, root, session, delta
+            previous = usage
 
 
-def tokens_text(name, usage, fields):
+def tokens_text(name, usage, fields, reason):
     if not usage:
-        return f"Tokens ({name}): unavailable."
+        return f"Tokens ({name}): unavailable ({reason})."
     return f"Tokens ({name}): " + ", ".join(f"{label} {usage[key]:,}".replace(",", " ") for label, key in fields) + "."
 
 
-def report(started, end, card_texts, active, completed, roots):
-    """One journal paragraph: phase and Card durations, then the token totals."""
+def report(started, end, card_texts, active, completed, roots, state=None):
+    """Replay session counters at stage boundaries. A move takes effect at its timestamp."""
+    state = state or {}
+    dedicated = {Path(entry["path"]): card for card, entry in state.get("worktrees", {}).items()}
+    history = {card: moves(text) for card, text in card_texts}
     durations = "; ".join(f"{card} {card_duration(text, active, completed) or 'n/a'}" for card, text in card_texts)
-    return (f"Duration: {minutes(started, end)} ({durations}). "
-            f"{tokens_text('Claude Code', claude_tokens(roots, started, end), CLAUDE_FIELDS)} "
-            f"{tokens_text('Codex', codex_tokens(roots, started, end), CODEX_FIELDS)}")
+    phase = [f"Duration: {minutes(started, end)} ({durations})."]
+    details = {card: [] for card in history}
+    details[None] = []
+    reasons = {}
+    for name, fields, events in (("Claude Code", CLAUDE_FIELDS, claude_events), ("Codex", CODEX_FIELDS, codex_events)):
+        totals, buckets = {}, {}
+        reasons[name] = "no matching session log"
+        for when, root, session, usage in events(roots | dedicated.keys(), started, end, reasons):
+            owner = state.get("session")
+            for transfer in reversed(state.get("transfers", [])):
+                if when < moment(transfer["at"]):
+                    owner = transfer["from"]
+            if root not in dedicated and owner and (not isinstance(session, str) or fingerprint(session) != owner):
+                reasons[name] = "no usage for phase session"
+                continue
+            candidates = [card for card, stages in history.items()
+                          if dedicated.get(root, card) == card and
+                          next((stage for at, stage in reversed(stages) if at <= when), None) in active]
+            target = candidates[0] if len(candidates) == 1 else None
+            bucket = buckets.setdefault(target, {})
+            for _, key in fields:
+                for counts in (totals, bucket):
+                    counts[key] = counts.get(key, 0) + usage.get(key, 0)
+        phase.append(tokens_text(name, totals, fields, reasons[name]))
+        for card, usage in buckets.items():
+            details[card].append(tokens_text(name, usage, fields, ""))
+    rows = [f"- {card or 'Phase only'} — {' '.join(values) or 'No attributable usage.'}"
+            for card, values in details.items() if card or values]
+    return " ".join(phase) + ("\n\n" + "\n".join(rows) if rows else "")
