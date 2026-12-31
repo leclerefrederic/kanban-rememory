@@ -117,6 +117,6 @@ If checkout creation fails after registration, `kr show` lists the missing check
 
 - **Intervention required.** Ask for the one decision, permission or action only the user can give. Continue the independent authorized work.
 - **Work complete.** Report the delivered outcome and where to find it.
-- **Archive after publication.** Keep the chat open if publication failed or any action is pending. Once publication succeeds, all required deliveries are confirmed and KR has closed the phase, send the delivery report above, then automatically archive only the phase owner's current chat using the host's archive tool. If archiving is unavailable or fails, leave the chat open and tell the user. Publication remains valid.
+- **Archive after publication.** Keep the chat open if publication failed or any action is pending. Once publication succeeds, all required deliveries are confirmed and KR has closed the phase, send the delivery report above. If `workflow.auto_archive` in the project’s `kanban-rememory.json` is `false`, leave the chat open and stop. If it is `true` or omitted, automatically archive only the phase owner's current chat using the host's archive tool. If archiving is unavailable or fails, leave the chat open and tell the user. Publication remains valid.
 
 Continue between steps without asking again. When a notification service is configured, also follow [notify](notify.md), including for a pending merge approval.

@@ -179,6 +179,8 @@ def check_workflow(workflow):
             or any(target not in stages or target == source for target in targets)
             for source, targets in transitions.items()):
         raise ValueError("transitions must map stages to lists of other stages.")
+    if not isinstance(workflow.get("auto_archive", True), bool):
+        raise ValueError("workflow.auto_archive must be a boolean.")
     limit = workflow.get("wip_limit")
     if type(limit) is not int or limit < 1:
         raise ValueError("wip_limit must be a positive integer.")

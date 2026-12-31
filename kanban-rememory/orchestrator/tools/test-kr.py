@@ -583,6 +583,8 @@ class KrTests(unittest.TestCase):
         self.assertEqual(self.git(self.base / "origin.git", "rev-parse", "main"), upstream)
 
     def test_phase_from_start_to_publish(self):
+        self.settings["workflow"].pop("auto_archive", None)
+        (self.root / "kanban-rememory.json").write_text(json.dumps(self.settings))
         for title, module in (("Alpha", "a"), ("Beta", "a"), ("Other", "b"), ("Dropped", "a")):
             self.kr(self.root, "new", title, "--module", module)
         self.commit(self.root, "Add Cards")
@@ -630,6 +632,7 @@ class KrTests(unittest.TestCase):
         closing = self.git(root, "rev-parse", "HEAD")
         self.assertIn("Co-Authored-By: Fixture Agent <agent@example.invalid>", self.git(root, "log", "-1", "--format=%B"))
         output = self.kr(root, "publish", "--summary", "Alpha and Beta.", "--notify", "Chat", "--language", "fr")
+        self.assertIn("Session auto-archive: enabled", output)
         self.assertIn(f"Published {closing} on origin/main as v0.1.0", output)
         self.assertEqual(json.loads((root / "kanban-rememory.json").read_text())["version"], "0.1.0")
         self.assertEqual(self.git(root, "rev-parse", "v0.1.0^{commit}"), closing)
@@ -661,6 +664,7 @@ class KrTests(unittest.TestCase):
         (root / "src.txt").write_text("change\n")
         config = root / "kanban-rememory.json"
         flags = {"slack": {"configured": True, "active": True}, "telegram": {"configured": True, "active": False}}
+        self.settings["workflow"]["auto_archive"] = False
         config.write_text(json.dumps(dict(self.settings, notifications=flags)))
         candidate = self.commit(root, "Implement on main")
         self.assertIn("Next: run check", self.kr(root, "show"))
@@ -680,6 +684,7 @@ class KrTests(unittest.TestCase):
         self.assertEqual(len(notifications), 1)
         self.assertEqual(notifications[0][:7],
                          ["completed", "--card", "CARD-00000001", "--id", "delivery", "--text", "Direct."])
+        self.assertIn("Session auto-archive: disabled", output)
         self.assertIn("Slack: confirmed delivery.", output)
         self.assertIn(" as v0.0.1", output)
         self.assertEqual(self.git(root, "tag", "--list"), "v0.0.1")
@@ -763,7 +768,7 @@ class KrTests(unittest.TestCase):
         self.assertFalse((fresh / "project").exists())
         self.assertIn("Kanban validation passed", self.kr(fresh, "validate"))
         for change in ({"directory": "../x"}, {"directory": "kanban-rememory"}, {"directory": ".git"}, {"directory": ""},
-                       {"kit": "x"}, {"other": 1}):
+                       {"workflow": dict(WORKFLOW, auto_archive=0)}, {"kit": "x"}, {"other": 1}):
             (fresh / "kanban-rememory.json").write_text(json.dumps(dict(self.settings, **change)))
             self.assertIn("Invalid kanban-rememory.json", self.kr(fresh, "validate", expected=1))
         (fresh / "kanban-rememory.json").write_text("[]")

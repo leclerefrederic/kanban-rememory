@@ -119,7 +119,7 @@ kr confirm-production v1.2.3 --target Studio --evidence "Verified Studio version
 
 KR verifies the remote tag. Git and a synchronous project hook need no extra command. Declare asynchronous deployments explicitly, even when a hook starts them. The agent verifies each result before recording it. The last result automatically closes the Cards, comments on and closes delivered issues, releases reservations and ends the phase. Cancelled issues remain open. With issues, a hook or external targets, the tag identifies the delivered version and a subsequent records commit on main closes the work. Trigger deployments on the tag only.
 
-After successful publication and phase closure, the Orchestrator reports the result and automatically archives the owning chat. The chat stays open if action is pending. If the host cannot archive the chat, the Orchestrator tells you and the publication stands.
+After successful publication and phase closure, the Orchestrator reports the result and automatically archives the owning chat by default. To keep it open for this project, set `"auto_archive": false` inside `workflow` in `kanban-rememory.json`. Set it to `true` or remove the key to restore automatic archiving. The chat stays open if action is pending. If the host cannot archive the chat, the Orchestrator tells you and the publication stands.
 
 Use `kr resume` in the publishing checkout to see missing targets. Retry only failed deliveries. Resume interrupted publication or GitHub cleanup with `kr publish` in that checkout. Older pending tags without a phase approval still require `kr confirm-production v1.2.3 --approval "Production approved" --evidence "Verified all targets"`.
 

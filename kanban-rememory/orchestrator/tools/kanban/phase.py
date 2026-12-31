@@ -598,6 +598,7 @@ class Phase:
             self.file = self.lock.parent / f"transfers-{tag}.json"
             self.save(state["transfers"])
         phase_file.unlink()
+        print("Session auto-archive: " + ("enabled" if self.project.workflow.get("auto_archive", True) else "disabled"))
         if state["branch"] != "main":
             try:
                 if main != self.root:

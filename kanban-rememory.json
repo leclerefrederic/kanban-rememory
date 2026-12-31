@@ -19,6 +19,7 @@
     ],
     "completed": "completion",
     "wip_limit": 5,
+    "auto_archive": true,
     "timezone": "Europe/Paris",
     "transitions": {
       "backlog": [

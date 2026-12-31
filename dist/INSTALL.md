@@ -101,6 +101,7 @@ Upgrade mode: skip this section.
    | `modules` | unique IDs of letters `a-z`, digits and single `-` or `_` between them; `misc` is always in the JSON list, as the last item, even if the user does not name it | none: the list is `["misc"]` |
    | workflow | `Short`, `Standard` or `Long` (table below). Ask what counts as delivered to choose: publication only fits Short or Standard; testing or deployment after publication fits Long | `Short` |
    | WIP limit | a positive integer | `1` |
+   | Archive the owning chat after phase closure | `true` or `false` | `true` |
    | timezone | an IANA name such as `Europe/Paris` | none: required |
    | Git permissions | zero or more one-line permissions, such as `Commit on main without asking` | none |
    | working folder (`directory`) | one folder name: letters, digits, `-`, `_`, not starting with `-` or `_`, not `kanban-rememory` | `project` |
@@ -120,7 +121,7 @@ Upgrade mode: skip this section.
        | No symbolic link | `find DIR -type l` | no output |
    - Repeat until a folder is accepted.
 4. Build the proposal:
-   - The CONFIG content, as JSON in this key order: `name`, `directory`, `modules`, `workflow`, `version`, `kit`, `notifications`. `notifications` = `{"slack":{"configured":false,"active":false},"telegram":{"configured":false,"active":false}}`. `version` = `0.0.0`. `kit` = KIT_VERSION. `workflow` = an object with these keys in this order: `stages` (list), `active` (list), `completed` (the string `completion`), `wip_limit` (integer), `timezone` (string), `transitions` (object: stage → list of the stages it may move to), from the table below. Every list in `transitions` ends with `cancellation`. `completion` and `cancellation` have no key in `transitions`. The first stage is `backlog`, and `cancellation` is the last stage and ends the board.
+   - The CONFIG content, as JSON in this key order: `name`, `directory`, `modules`, `workflow`, `version`, `kit`, `notifications`. `notifications` = `{"slack":{"configured":false,"active":false},"telegram":{"configured":false,"active":false}}`. `version` = `0.0.0`. `kit` = KIT_VERSION. `workflow` = an object with these keys in this order: `stages` (list), `active` (list), `completed` (the string `completion`), `wip_limit` (integer), `auto_archive` (boolean), `timezone` (string), `transitions` (object: stage → list of the stages it may move to), from the table below. Every list in `transitions` ends with `cancellation`. `completion` and `cancellation` have no key in `transitions`. The first stage is `backlog`, and `cancellation` is the last stage and ends the board.
    - The permission lines for `GUARDRAILS.md`.
    - The lines added to `.gitignore` (`__pycache__/`) and `.gitattributes` (`* text=auto`).
 5. Write the CONFIG content to `proposal.json` in a new folder outside TARGET (`mktemp -d`). Run `init <that path>` from the root of TARGET: a preview that writes nothing. Expected: exit 0. A non-zero exit: show the message, ASK the user for a corrected answer to the field it names, rebuild the file and rerun the preview until it exits 0.

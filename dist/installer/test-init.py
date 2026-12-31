@@ -52,6 +52,7 @@ class InitTests(unittest.TestCase):
     def test_refuses_proposals_the_tools_would_reject(self):
         bad = self.base / "bad.json"
         for change, message in (({"workflow": dict(WORKFLOW, stages=["backlog", "development", "completion"])}, "stages"),
+                                ({"workflow": dict(WORKFLOW, auto_archive="false")}, "auto_archive"),
                                 ({"hooks": {"post_publish": "run"}}, "post_publish"),
                                 ({"backlog": "unknown"}, "backlog"),
                                 ({"modules": ["a"]}, "include misc"), ({"directory": "kanban-rememory"}, "directory"),
