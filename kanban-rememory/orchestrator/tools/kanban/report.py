@@ -9,9 +9,8 @@ import re
 
 from .markdown import moves
 
-CLAUDE_FIELDS = (("input", "input_tokens"), ("cache write", "cache_creation_input_tokens"),
-                 ("cache read", "cache_read_input_tokens"), ("output", "output_tokens"))
-CODEX_FIELDS = (("input", "input_tokens"), ("cached input", "cached_input_tokens"), ("output", "output_tokens"))
+CLAUDE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+CODEX_FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens")
 
 
 def minutes(start, end):
@@ -54,8 +53,8 @@ def fingerprint(identity):
 
 
 def valid_usage(usage, fields):
-    return (isinstance(usage, dict) and any(key in usage for _, key in fields)
-            and all(type(usage.get(key, 0)) is int and usage.get(key, 0) >= 0 for _, key in fields))
+    return (isinstance(usage, dict) and any(key in usage for key in fields)
+            and all(type(usage.get(key, 0)) is int and usage.get(key, 0) >= 0 for key in fields))
 
 
 def claude_events(roots, start, end, reason):
@@ -64,11 +63,11 @@ def claude_events(roots, start, end, reason):
     for root in roots:
         for log in (home / re.sub(r"[^A-Za-z0-9]", "-", str(root))).glob("*.jsonl"):
             reason["Claude Code"] = "no usage recorded during phase"
-            for entry in lines(log):
+            for index, entry in enumerate(lines(log)):
                 message, when = entry.get("message"), moment(entry.get("timestamp"))
                 if isinstance(message, dict) and valid_usage(message.get("usage"), CLAUDE_FIELDS) and when and start <= when <= end:
-                    key = str(message.get("id") or (log.name, entry.get("uuid")))
-                    seen[key] = when, root, entry.get("sessionId") or log.stem, message["usage"]
+                    key = str(message.get("id") or (log.name, entry.get("uuid") or index))
+                    seen[key] = when, root, entry.get("sessionId") or log.stem, message.get("model"), message["usage"]
     yield from seen.values()
 
 
@@ -76,7 +75,7 @@ def codex_events(roots, start, end, reason):
     home = Path(os.environ.get("KR_CODEX_HOME", Path.home() / ".codex")) / "sessions"
     wanted = {str(root): root for root in roots}
     for log in home.glob("*/*/*/rollout-*.jsonl"):
-        previous, root, session = {}, None, None
+        previous, root, session, model = {}, None, None, None
         for entry in lines(log):
             payload = entry.get("payload")
             if not isinstance(payload, dict):
@@ -87,6 +86,8 @@ def codex_events(roots, start, end, reason):
                     break
                 session = payload.get("id")
                 reason["Codex"] = "no usage recorded during phase"
+            if entry.get("type") == "turn_context":
+                model = payload.get("model")
             info = payload.get("info")
             if root is None or payload.get("type") != "token_count" or not isinstance(info, dict):
                 continue
@@ -94,16 +95,31 @@ def codex_events(roots, start, end, reason):
             if not valid_usage(usage, CODEX_FIELDS) or not when:
                 continue
             if start <= when <= end:
-                delta = {key: usage.get(key, 0) - previous.get(key, 0) for _, key in CODEX_FIELDS}
-                if min(delta.values()) >= 0:
-                    yield when, root, session, delta
+                delta = {key: usage[key] - previous.get(key, 0) for key in CODEX_FIELDS
+                         if key in usage and (not previous or key in previous)}
+                if any(delta.values()) and min(delta.values()) >= 0:
+                    yield when, root, session, model, delta
             previous = usage
 
 
-def tokens_text(name, usage, fields, reason):
+def tokens_text(name, usage, reason=""):
     if not usage:
         return f"Tokens ({name}): unavailable ({reason})."
-    return f"Tokens ({name}): " + ", ".join(f"{label} {usage[key]:,}".replace(",", " ") for label, key in fields) + "."
+    total = uncached = usage["input_tokens"]
+    written = usage.get("cache_creation_input_tokens")
+    if name == "Codex":
+        read = usage["cached_input_tokens"]
+        uncached = total - read if None not in (total, read) and total >= read else None
+    else:
+        read = usage["cache_read_input_tokens"]
+        total = uncached + written + read if None not in (uncached, written, read) else None
+    rate = f"{read / total:.2%}" if total and read is not None and read <= total else "n/a"
+    models = ", ".join(sorted(usage["models"]))
+    values = (("input", total), ("uncached input", uncached), ("cache read", read),
+              ("cache write", written), ("output", usage["output_tokens"]))
+    tokens = ", ".join(f"{label} " + (f"{value:,}".replace(",", " ") if value is not None else "n/a")
+                       for label, value in values)
+    return f"Tokens ({name}): {tokens}, cache rate {rate}, calls {usage['calls']}, models {models}."
 
 
 def report(started, end, card_texts, active, completed, roots, state=None):
@@ -119,7 +135,7 @@ def report(started, end, card_texts, active, completed, roots, state=None):
     for name, fields, events in (("Claude Code", CLAUDE_FIELDS, claude_events), ("Codex", CODEX_FIELDS, codex_events)):
         totals, buckets = {}, {}
         reasons[name] = "no matching session log"
-        for when, root, session, usage in events(roots | dedicated.keys(), started, end, reasons):
+        for when, root, session, model, usage in events(roots | dedicated.keys(), started, end, reasons):
             owner = state.get("session")
             for transfer in reversed(state.get("transfers", [])):
                 if when < moment(transfer["at"]):
@@ -132,12 +148,17 @@ def report(started, end, card_texts, active, completed, roots, state=None):
                           next((stage for at, stage in reversed(stages) if at <= when), None) in active]
             target = candidates[0] if len(candidates) == 1 else None
             bucket = buckets.setdefault(target, {})
-            for _, key in fields:
-                for counts in (totals, bucket):
-                    counts[key] = counts.get(key, 0) + usage.get(key, 0)
-        phase.append(tokens_text(name, totals, fields, reasons[name]))
+            if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,128}", model):
+                model = "n/a"
+            for counts in (totals, bucket):
+                counts.setdefault("models", set()).add(model)
+                counts["calls"] = counts.get("calls", 0) + 1
+                for key in fields:
+                    prior = counts.get(key, 0)
+                    counts[key] = prior + usage[key] if prior is not None and key in usage else None
+        phase.append(tokens_text(name, totals, reasons[name]))
         for card, usage in buckets.items():
-            details[card].append(tokens_text(name, usage, fields, ""))
+            details[card].append(tokens_text(name, usage))
     rows = [f"- {card or 'Phase only'} — {' '.join(values) or 'No attributable usage.'}"
             for card, values in details.items() if card or values]
     return " ".join(phase) + ("\n\n" + "\n".join(rows) if rows else "")

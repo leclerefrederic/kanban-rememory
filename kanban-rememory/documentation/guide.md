@@ -125,7 +125,9 @@ Use `kr resume` in the publishing checkout to see missing targets. Retry only fa
 
 ## After publication
 
-The journal shows phase token totals followed by each Card’s share. At publication KR reads local session logs and uses the times of stage changes to assign each Claude Code message or Codex counter increase to the sole active Card. It follows session transfers and uses the assigned Card for a dedicated worktree. Usage outside an active interval or shared by overlapping Cards appears under `Phase only`. The breakdown is included in the totals. Codex cached input is part of input.
+The journal shows phase token totals followed by each Card’s share. At publication KR reads local session logs and uses the times of stage changes to assign each Claude Code message or Codex counter increase to the sole active Card. It follows session transfers and uses the assigned Card for a dedicated worktree. Usage outside an active interval or shared by overlapping Cards appears under `Phase only`. The breakdown is included in the totals.
+
+Each host lists the observed models and calls (distinct Claude Code messages or positive Codex counter updates). Input includes uncached tokens, cache reads and, for Claude Code, cache writes. Codex already includes reads in its input counter and does not report writes separately. The cache rate is total cache reads divided by total input for that row. Missing fields and rates with zero input appear as `n/a`.
 
 Attribution uses the timestamp reported by the host. Missing logs, missing counters or an unmatched session ID can leave gaps. An unavailable measurement does not mean zero consumption.
 

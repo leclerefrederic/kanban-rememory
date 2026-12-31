@@ -742,9 +742,9 @@ class KrTests(unittest.TestCase):
         usage = lambda n: {"input_tokens": n, "cache_creation_input_tokens": 2 * n,
                            "cache_read_input_tokens": 3 * n, "output_tokens": 4 * n}
         rows = [{"timestamp": "2026-11-15T08:59:59Z", "message": {"id": "old", "usage": usage(100)}},
-                {"timestamp": "2026-11-15T09:10:00Z", "message": {"id": "m1", "usage": usage(1)}},
-                {"timestamp": "2026-11-15T09:10:01Z", "message": {"id": "m1", "usage": usage(1)}},
-                {"timestamp": "2026-11-15T09:20:00Z", "message": {"id": "m2", "usage": usage(2)}},
+                {"timestamp": "2026-11-15T09:10:00Z", "message": {"id": "m1", "model": "claude-test", "usage": usage(1)}},
+                {"timestamp": "2026-11-15T09:10:01Z", "message": {"id": "m1", "model": "claude-test", "usage": usage(1)}},
+                {"timestamp": "2026-11-15T09:20:00Z", "message": {"id": "m2", "model": "claude-test", "usage": usage(2)}},
                 {"timestamp": "2026-11-15T12:00:00Z", "message": {"id": "late", "usage": usage(100)}}]
         (logs / "s.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\nnot json\n")
         rollout = self.base / "KR_CODEX_HOME/sessions/2026/11/15/rollout-x.jsonl"
@@ -754,36 +754,55 @@ class KrTests(unittest.TestCase):
         rows = [{"timestamp": "2026-11-15T08:00:00Z", "type": "session_meta", "payload": {"cwd": str(work), "id": "session"}},
                 count("2026-11-15T08:30:00Z", 100, 50, 10), count("2026-11-15T09:30:00Z", 300, 150, 40),
                 count("2026-11-15T12:00:00Z", 900, 450, 90)]
+        rows.insert(1, {"type": "turn_context", "payload": {"model": "codex-test"}})
+        rows.insert(4, rows[3])
         rollout.write_text("\n".join(map(json.dumps, rows)) + "\n")
         text = report.report(start, end, [("CARD-1", history)], ["development"], "completion", {work})
         self.assertIn("Duration: 1 h 30 min (CARD-1 15 min).", text)
-        self.assertIn("Tokens (Claude Code): input 3, cache write 6, cache read 9, output 12.", text)
-        self.assertIn("Tokens (Codex): input 200, cached input 100, output 30.", text)
+        self.assertIn("Tokens (Claude Code): input 18, uncached input 3, cache read 9, cache write 6, "
+                      "output 12, cache rate 50.00%, calls 2, models claude-test.", text)
+        self.assertIn("Tokens (Codex): input 200, uncached input 100, cache read 100, cache write n/a, "
+                      "output 30, cache rate 50.00%, calls 1, models codex-test.", text)
         self.assertIn("Tokens (Claude Code): unavailable (no matching session log).", report.report(start, end, [], [], "", {self.base}))
-        self.assertIn("- CARD-1 — Tokens (Claude Code): input 1,", text)
-        self.assertIn("- Phase only — Tokens (Claude Code): input 2,", text)
+        self.assertIn("- CARD-1 — Tokens (Claude Code): input 6,", text)
+        self.assertIn("- Phase only — Tokens (Claude Code): input 12,", text)
         second = history.replace("10:20", "10:45").replace("10:05", "10:20")
         cards = [("CARD-1", history), ("CARD-2", second)]
         state = {"session": report.fingerprint("session")}
-        rows.insert(2, count("2026-11-15T09:10:00Z", 150, 70, 20))
+        rows[3:3] = [count("2026-11-15T09:10:00Z", 150, 70, 20),
+                     {"type": "turn_context", "payload": {"model": "second-model"}}]
         rollout.write_text("\n".join(map(json.dumps, rows)))
         other = rollout.with_name("rollout-other.jsonl")
         other.write_text(rollout.read_text().replace('"session"', '"other"'))
         text = report.report(start, end, cards, ["development"], "completion", {work}, state)
-        self.assertIn("Tokens (Codex): input 200, cached input 100, output 30.", text)
-        self.assertIn("- CARD-1 — Tokens (Codex): input 50, cached input 20, output 10.", text)
-        self.assertIn("- CARD-2 — Tokens (Codex): input 150, cached input 80, output 20.", text)
+        self.assertIn("Tokens (Codex): input 200, uncached input 100, cache read 100, cache write n/a, "
+                      "output 30, cache rate 50.00%, calls 2, models codex-test, second-model.", text)
+        self.assertIn("- CARD-1 — Tokens (Codex): input 50, uncached input 30, cache read 20, cache write n/a, output 10, cache rate 40.00%, "
+                      "calls 1, models codex-test.", text)
+        self.assertIn("- CARD-2 — Tokens (Codex): input 150, uncached input 70, cache read 80, cache write n/a, output 20,", text)
         self.assertIn("no usage for phase session", text)
         transfer = {"at": "2026-11-15T10:20:00+01:00", "from": report.fingerprint("s")}
         switched = report.report(start, end, cards, ["development"], "completion", {work},
                                  dict(state, transfers=[transfer]))
-        self.assertIn("- CARD-1 — Tokens (Claude Code): input 1,", switched)
+        self.assertIn("- CARD-1 — Tokens (Claude Code): input 6,", switched)
         self.assertIn("- CARD-2 — Tokens (Codex): input 150,", switched)
         overlap = [("CARD-1", history), ("CARD-2", history)]
         text = report.report(start, end, overlap, ["development"], "completion", {work}, state)
         self.assertIn("- Phase only — Tokens (Codex): input 200,", text)
         self.assertIn("- CARD-1 — No attributable usage.", text)
 
+    def test_missing_and_zero_cache_metrics(self):
+        message = {"timestamp": "2026-11-15T09:10:00Z", "message": {"usage": {"input_tokens": 0, "output_tokens": 5}}}
+        work = self.base / "work"
+        logs = self.base / "KR_CLAUDE_HOME/projects" / "".join(c if c.isalnum() else "-" for c in str(work))
+        logs.mkdir(parents=True)
+        at = report.moment(message["timestamp"])
+        for expected in ("n/a", "0"):
+            (logs / "s.jsonl").write_text(json.dumps(message))
+            text = report.report(at, at, [], [], "", {work})
+            self.assertIn(f"input {expected}, uncached input 0, cache read {expected}, cache write {expected}, "
+                          "output 5, cache rate n/a, calls 1, models n/a.", text)
+            message["message"]["usage"].update(cache_creation_input_tokens=0, cache_read_input_tokens=0)
 
     def test_config_file_holds_the_settings_and_picks_the_working_folder(self):
         fresh = self.repository("fresh")
