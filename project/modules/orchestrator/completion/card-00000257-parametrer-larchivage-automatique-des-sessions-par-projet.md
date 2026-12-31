@@ -14,3 +14,7 @@ GitHub [#7](https://github.com/leclerefrederic/kanban-rememory/issues/7)
 ## History
 
 - 2026-12-31T01:32:04+01:00 — Stage moved from `backlog` to `development`.
+
+- 2026-12-31T01:34:26+01:00 — Stage moved from `development` to `completion`.
+
+- 2026-12-31T01:34:26+01:00 — Merge approved for the verified candidate `d35ef1aa3c8d1214734a66bb5ea513de112a589d`: “Je valide la phase 257, tu peux publier d35ef1a en v0.9.6 et clôturer la #7.”.
