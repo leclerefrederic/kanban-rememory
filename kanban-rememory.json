@@ -32,7 +32,7 @@
       ]
     }
   },
-  "version": "0.9.7",
+  "version": "0.9.8",
   "hooks": {
     "post_publish": [
       "python3",
