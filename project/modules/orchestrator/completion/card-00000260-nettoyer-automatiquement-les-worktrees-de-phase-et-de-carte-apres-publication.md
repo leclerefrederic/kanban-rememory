@@ -35,3 +35,7 @@ Les trois tests ciblés passent. Deux phases concurrentes conservent les dépend
 - F autorise la release dédiée, la réservation GitHub de #10 et les notifications Slack. Aucun nettoyage rétroactif.
 
 - 2027-01-01T12:37:46+01:00 — Stage moved from `backlog` to `development`.
+
+- 2027-01-01T12:51:41+01:00 — Stage moved from `development` to `completion`.
+
+- 2027-01-01T12:51:41+01:00 — Merge approved for the verified candidate `e3089a9bad94ae4b6ece9483bd730b7c66b77582`: “OK G, je valide la révision e3089a9. Vas-y pour la publication de la v0.10.0.”.
