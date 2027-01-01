@@ -30,6 +30,8 @@ Les trois tests ciblés passent. Deux phases concurrentes conservent les dépend
 
 ## History
 
+- F demande de basculer les alertes KR du dépôt de Slack vers Telegram avant publication.
+
 - F autorise la release dédiée, la réservation GitHub de #10 et les notifications Slack. Aucun nettoyage rétroactif.
 
 - 2027-01-01T12:37:46+01:00 — Stage moved from `backlog` to `development`.

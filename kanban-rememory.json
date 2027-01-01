@@ -43,11 +43,11 @@
   "notifications": {
     "slack": {
       "configured": true,
-      "active": true
+      "active": false
     },
     "telegram": {
       "configured": true,
-      "active": false
+      "active": true
     }
   }
 }
