@@ -52,22 +52,64 @@ def checkout(entry):
     return root
 
 
+def generated(name):
+    parts = name.split("/")
+    if name == "node_modules/.package-lock.json":
+        return True
+    if len(parts) < 2 or any(part.startswith(".") for part in parts):
+        return False
+    if any(marker in name.lower() for marker in ("secret", "credential", "private", "token", "password")):
+        return False
+    if parts[-2] == "__pycache__":
+        return parts[-1].endswith(".pyc")
+    if parts[0] == "node_modules" and parts[-1] in {
+            "package.json", "LICENSE", "README.md", "CHANGELOG.md"}:
+        return True
+    return (parts[0] in {"node_modules", "dist"}
+            and parts[-1].endswith((".js", ".mjs", ".cjs", ".ts", ".css", ".map", ".wasm", ".html")))
+
+
+def remove_checkout(parent, path, revision):
+    require_clean(path)
+    if git(path, "rev-parse", "HEAD") != revision:
+        raise ValueError("the checkout revision changed")
+    if not (path / ".git").is_file():
+        raise ValueError("primary checkout")
+    # Git removes ignored files too. Preserve the entire checkout on any unknown path.
+    ignored = subprocess.check_output(
+        ["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"], cwd=path)
+    for name in ignored.split(b"\0"):
+        if name and not generated(os.fsdecode(name)):
+            raise ValueError(f"ignored local file {os.fsdecode(name)!r}")
+    git(parent, "worktree", "remove", str(path))
+
+
+def report_kept(path, reason):
+    try:
+        size = subprocess.check_output(["du", "-sk", str(path)], text=True).split()[0] + " KiB"
+    except (OSError, subprocess.CalledProcessError):
+        try:
+            total = sum(item.lstat().st_size for item in path.rglob("*"))
+            size = f"{(total + 1023) // 1024} KiB apparent"
+        except OSError:
+            size = "size unavailable"
+    print(f"Kept {path} ({size}): {reason}")
+
+
 def remove_completed(root, state):
+    kept = False
     for card, entry in state.get("worktrees", {}).items():
-        if not entry.get("integrated"):
+        path = Path(entry["path"])
+        if not path.exists():
             continue
         try:
-            path = checkout(entry)
-            if git(path, "rev-parse", "HEAD") != entry["integrated"]:
-                raise ValueError("the revision changed after integration")
-            require_clean(path)
-            # Git also removes ignored files. Keep local data outside generated directories.
-            if git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--",
-                   ":!node_modules/", ":!dist/", ":(exclude,glob)**/__pycache__/**"):
-                raise ValueError("ignored local files remain")
-            git(root, "worktree", "remove", str(path))
+            if not entry.get("integrated"):
+                raise ValueError("not integrated")
+            remove_checkout(root, checkout(entry), entry["integrated"])
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
-            print(f"Could not remove {card} in {entry['path']}: {error}")
+            report_kept(path, f"{card}: {error}")
+            kept = True
+    return kept
 
 
 def card_action(project, state, card, entry, path):

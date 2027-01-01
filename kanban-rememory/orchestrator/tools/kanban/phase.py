@@ -575,7 +575,6 @@ class Phase:
         if delivery:
             self.file.with_name(f"confirmed-{tag}.json").write_text(json.dumps(
                 dict(delivery, verified=verified, cards=delivered), indent=2), encoding="utf-8")
-        worktrees.remove_completed(self.root, state)
         if state["branch"] != "main":
             if main is None:
                 git(self.root, "switch", "--quiet", "main")
@@ -597,21 +596,18 @@ class Phase:
             self.file = self.lock.parent / f"transfers-{tag}.json"
             self.save(state["transfers"])
         phase_file.unlink()
+        kept_cards = worktrees.remove_completed(self.root, state)
         print("Session auto-archive: " + ("enabled" if self.project.workflow.get("auto_archive", True) else "disabled"))
         if state["branch"] != "main":
             try:
                 if main != self.root:
-                    require_clean(self.root)
-                    if git(self.root, "rev-parse", "HEAD") != head:
-                        raise ValueError("the release revision changed")
-                    if (self.root / ".git").is_file() and not git(
-                            self.root, "ls-files", "--others", "--ignored", "--exclude-standard",
-                            "--", ":(exclude,glob)**/__pycache__/**"):
-                        git(main, "worktree", "remove", str(self.root))
-                    else:
-                        git(self.root, "switch", "--quiet", "--detach", head)
-                        print(f"Kept release checkout at {self.root}.")
+                    if kept_cards:
+                        raise ValueError("contains a retained Card checkout")
+                    worktrees.remove_checkout(main, self.root, head)
                 git(main, "branch", "--quiet", "--delete", state["branch"])
             except (OSError, ValueError, subprocess.CalledProcessError) as error:
-                print(f"Kept release checkout or branch at {self.root}: {error}")
+                if self.root.exists():
+                    worktrees.report_kept(self.root, error)
+                else:
+                    print(f"Kept release branch {state['branch']}: {error}")
         return 0

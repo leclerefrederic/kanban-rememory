@@ -340,11 +340,14 @@ class KrTests(unittest.TestCase):
     def test_concurrent_publications(self):
         a, b = self.base / "release a", self.base / "release b"
         heads = {}
+        (self.root / ".gitignore").write_text("__pycache__/\nnode_modules/\ndist/\n")
         for i, root in enumerate((a, b), 1):
             self.kr(self.root, "new", f"Spec {i}")
             self.commit(self.root, f"Backlog {i}")
             self.git(self.root, "worktree", "add", "-qb", f"phase-{i}", root)
             self.kr(root, "start", f"CARD-{i:08d}", "--release")
+            (root / "node_modules/pkg").mkdir(parents=True)
+            (root / "node_modules/pkg/index.js").touch()
             heads[root] = self.commit(root, f"Start {i}")
             self.kr(root, "check")
         publish = ["publish", "--summary", "Delivery", "--approval", "Yes", "--revision"]
@@ -358,6 +361,10 @@ class KrTests(unittest.TestCase):
         self.assertFalse((a, b)[codes.index(0)].exists())
         remaining = (a, b)[codes.index(1)]
         self.assertIn("origin/main moved", output[codes.index(1)])
+        self.assertTrue((remaining / "node_modules/pkg/index.js").exists())
+        local = remaining / "dist/local.backup"
+        local.parent.mkdir()
+        local.touch()
         self.assertEqual(self.git(remaining, "rev-parse", "HEAD"), heads[remaining])
         self.assertEqual(self.git(self.root, "rev-parse", "main"), self.git(self.root, "rev-parse", "v0.1.0"))
         self.git(remaining, "merge", "--no-edit", "main")
@@ -375,7 +382,11 @@ class KrTests(unittest.TestCase):
         summary = self.kr(remaining, "resume")
         self.assertIn("Recorded merge approval: - ", summary)
         self.assertIn("review the closing commit", summary)
-        self.kr(remaining, "publish", "--summary", "Delivery")
+        report = self.kr(remaining, "publish", "--summary", "Delivery")
+        self.assertTrue(local.exists())
+        self.assertIn(str(remaining), report)
+        self.assertIn("ignored local file 'dist/local.backup'", report)
+        self.assertRegex(report, r"\d+ KiB")
         self.assertEqual(self.git(self.root, "rev-parse", "origin/main"), self.git(self.root, "rev-parse", "v0.2.0"))
         day, = (self.root / "project/rememory").glob("*.md")
         self.assertEqual(day.read_text().count("Verified revision:"), 2)
@@ -426,13 +437,41 @@ class KrTests(unittest.TestCase):
         (a / "__pycache__").mkdir(exist_ok=True)
         (a / "__pycache__/cached.pyc").touch()
         (b / "unfinished").touch()
-        self.kr(root, "publish", "--summary", "Both", "--approval", "Yes")
+        report = self.kr(root, "publish", "--summary", "Both", "--approval", "Yes")
+        self.assertIn(str(b), report)
+        self.assertIn("local changes", report)
         self.assertFalse(a.exists())
         self.assertTrue((b / "unfinished").exists())
         self.assertEqual(self.git(root, "rev-parse", "origin/main"), self.git(root, "rev-parse", "v0.1.0"))
         for path in (a, b):
             self.assertTrue((root / path.name).exists())
         self.assertIn("completion: 2", self.kr(root, "show"))
+
+    def test_retained_card_protects_release(self):
+        release = self.base / "release"
+        (self.root / ".gitignore").write_text("node_modules/\n__pycache__/\n")
+        self.commit(self.root, "Ignore dependencies")
+        self.git(self.root, "worktree", "add", "-qb", "phase-1", release)
+        self.kr(release, "new", "First")
+        card = "CARD-00000001"
+        self.kr(release, "start", card, "--release")
+        self.commit(release, "Ready")
+        self.kr(release, "worktree", card)
+        child = release / ".worktrees/card-001"
+        (child / "feature").touch()
+        self.commit(child, "Implement")
+        self.kr(child, "check")
+        self.kr(release, "integrate", card)
+        self.kr(release, "check")
+        local = child / "node_modules/private.key"
+        local.parent.mkdir()
+        local.touch()
+        report = self.kr(release, "publish", "--summary", "Delivery", "--approval", "Yes")
+        self.assertTrue(local.exists())
+        self.assertIn(str(child), report)
+        self.assertIn("private.key", report)
+        self.assertIn("contains a retained Card checkout", report)
+        self.assertEqual(report.count(" KiB"), 2)
 
     def test_check_card_from_release(self):
         first, second = "CARD-00000001", "CARD-00000002"
